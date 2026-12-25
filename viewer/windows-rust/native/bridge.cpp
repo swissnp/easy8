@@ -18,7 +18,7 @@
 #include <vector>
 using namespace std;
 using u32 = uint32_t;
-static HANDLE input, output;
+static HANDLE input, output, job;
 static mutex writer;
 [[noreturn]] static void die() { ExitProcess(2); }
 // Never pass vendor strings, paths or account information through diagnostics.
@@ -311,7 +311,7 @@ static void play(u32 slot) {
 }
 
 static void isolate() {
-  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  job = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (!job ||
@@ -426,11 +426,8 @@ int main() {
   reply(5, 7);
   for (int tick = 1; tick <= 400 && !ready; ++tick) {
     Sleep(50);
-    if (!ready && tick % 40 == 20) {
-      reply(5, verified() ? 16 : 17);
+    if (!ready && tick % 40 == 20)
       task(17, "probe");
-      reply(5, 18);
-    }
   }
   if (!ready)
     die();
@@ -489,6 +486,9 @@ int main() {
         Sleep(350);
       }
       task(21, "shutdown");
+      // Close only this private process tree after the SDK shutdown request.
+      // Vendor DLL detach can otherwise wait forever on the media process.
+      TerminateJobObject(job, 0);
       ExitProcess(0);
     default:
       die();
