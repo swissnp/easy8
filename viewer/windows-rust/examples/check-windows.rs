@@ -3,6 +3,14 @@
 #[allow(dead_code)]
 #[path = "../src/decoder.rs"]
 mod decoder;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../src/easylive.rs"]
+mod easylive;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../src/p2pa.rs"]
+mod p2pa;
 #[allow(dead_code)]
 #[path = "../src/recorder.rs"]
 mod recorder;
@@ -235,6 +243,18 @@ fn run() -> Result<bool, String> {
     Ok(passed)
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().any(|a| a == "--check-p2pa") {
+        println!("Checking direct-only P2P(A) startup without sign-in...");
+        match p2pa::Client::check_startup() {
+            Ok(_) => println!("PASS P2P(A) player ready and direct-only modules verified."),
+            Err(e) => {
+                println!("FAIL {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let status = match run() {
         Ok(true) => 0,
         Ok(false) => 1,

@@ -15,6 +15,7 @@ jobs:
           lfs: true
           sparse-checkout: |
             viewer/windows-rust/native
+            viewer/windows-rust/src
             viewer/p2pa_native
       - name: Build helper and check startup without signing in
         shell: pwsh
@@ -27,3 +28,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -u native/check-startup.py
           exit $LASTEXITCODE
+      - name: Check the production Rust startup and cleanup twice without cloud integration
+        shell: pwsh
+        working-directory: viewer/windows-rust
+        run: python -u native/check-rust.py

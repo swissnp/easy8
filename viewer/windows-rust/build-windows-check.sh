@@ -14,8 +14,13 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
     shutil.copyfile(release, output)
     with zipfile.ZipFile(output, "a", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(checker, "check-windows.exe")
+        archive.writestr("Test-P2PA.cmd", (
+            '@echo off\r\n"%~dp0check-windows.exe" --check-p2pa\r\n'
+            'set "status=%errorlevel%"\r\npause\r\nexit /b %status%\r\n'))
         archive.writestr("START-HERE.txt", (
             "Windows 10 or 11 x64. Extract all files to a writable local folder.\r\n"
+            "For P2P(A) startup, double-click Test-P2PA.cmd. It stops before sign-in.\r\n"
+            "For the separate viewer and recording tests, follow the steps below.\r\n"
             "Double-click check-windows.exe. Keep this desktop unlocked until the demo closes.\r\n"
             "Look in the new test-... folder for results.txt. Only that text file is needed for support.\r\n"
             "The other two files are an image of the simulated viewer and a synthetic MP4 clip.\r\n"
@@ -24,7 +29,7 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
             "Launch channel-one.exe separately for normal use.\r\n"))
     with zipfile.ZipFile(release) as before, zipfile.ZipFile(output) as after:
         assert after.testzip() is None
-        assert len(after.namelist()) == len(set(after.namelist())) == len(before.namelist()) + 2
+        assert len(after.namelist()) == len(set(after.namelist())) == len(before.namelist()) + 3
         for name in before.namelist():
             assert after.read(name) == before.read(name), name
         assert after.read("check-windows.exe") == checker.read_bytes()

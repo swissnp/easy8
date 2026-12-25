@@ -68,10 +68,12 @@ def check(variant,work):
         child.wait()
 
 
-for variant in ['normal','no-upgrade','blocked-myeasylog','blocked-log']:
-    try:
-        test(variant)
-    except (Exception,SystemExit) as exc:
-        print('Startup phase test failed',variant,type(exc).__name__)
-        if variant=='normal': failed=True
-if globals().get('failed'): raise SystemExit(1)
+test('normal')
+try:
+    test('blocked-log')
+except SystemExit as exc:
+    if exc.code != 1:
+        raise
+    print('PASS reproduced failure with a file instead of the log directory')
+else:
+    raise SystemExit('Expected the old log layout to fail')
