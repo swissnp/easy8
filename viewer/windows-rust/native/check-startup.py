@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
     (work / 'log').touch()
     shutil.copytree('native/Microsoft.VC90.CRT', work / 'Microsoft.VC90.CRT')
     shutil.copyfile('native/runtime.config', work / 'ChOneAEx.exe.config')
+    (work / 'UpgradeDb').mkdir()
     with zipfile.ZipFile('ChannelOne-Windows-x64.zip') as z:
         for line in Path('native/easy7.sha256').read_text().splitlines():
             sha, name = line.split('  ')
@@ -20,6 +21,7 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
             if hashlib.sha256(data).hexdigest() != sha:
                 raise ValueError('Runtime checksum mismatch')
             if name == 'NvSmart.db':
+                (work / 'UpgradeDb/NvSmart.db').write_bytes(data)
                 (work / 'Db/NvSmart.db').write_bytes(data)
                 (work / 'Db/NvSmart-param.db').write_bytes(data)
             else:
@@ -37,6 +39,7 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
         while True:
             header = child.stdout.read(12)
             if len(header) != 12:
+                print('Runtime files', [(f.suffix, f.stat().st_size) for f in work.rglob('*') if f.suffix.lower() in ('.db','.log','.ini') and f.is_file()])
                 print('Early exit 0x%08X' % (child.wait(3) & 0xffffffff))
                 raise SystemExit(1)
             kind, arg, size = struct.unpack('<III', header)

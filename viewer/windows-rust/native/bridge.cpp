@@ -381,6 +381,17 @@ static bool verified() {
 }
 int main() {
   isolate();
+  // NvParam resolves its database and worker dependencies at runtime.
+  reply(5, 11);
+  library(L"NvLog.dll");
+  reply(5, 12);
+  library(L"NvTaskPool.dll");
+  reply(5, 13);
+  library(L"NvRpc.dll");
+  reply(5, 14);
+  library(L"sqlite3.dll");
+  reply(5, 15);
+  library(L"NvDaoC.dll");
   reply(5, 1);
   auto p = library(L"NvParam.dll");
   reply(5, 2);
