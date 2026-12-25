@@ -21,6 +21,16 @@ using u32 = uint32_t;
 static HANDLE input, output;
 static mutex writer;
 [[noreturn]] static void die() { ExitProcess(2); }
+// Never pass vendor strings, paths or account information through diagnostics.
+[[noreturn]] static void winfail() {
+  ExitProcess(0xe1000000u | (GetLastError() & 0xffffffu));
+}
+static HMODULE library(const wchar_t *name) {
+  HMODULE module = LoadLibraryW(name);
+  if (!module)
+    winfail();
+  return module;
+}
 static void send_bytes(const void *p, DWORD n) {
   DWORD sent;
   if (n && (!WriteFile(output, p, n, &sent, nullptr) || sent != n))
@@ -59,7 +69,7 @@ static string field() {
 template <class F> static F api(HMODULE lib, const char *name) {
   auto proc = GetProcAddress(lib, name);
   if (!proc)
-    die();
+    winfail();
   return reinterpret_cast<F>(proc);
 }
 template <class F> static F method(void *self, int index) {
@@ -308,26 +318,27 @@ static void isolate() {
       !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits,
                                sizeof limits) ||
       !AssignProcessToJobObject(job, GetCurrentProcess()))
-    die();
+    winfail();
   // Vendor logging and child processes must not inherit the protocol pipes.
   input = GetStdHandle(STD_INPUT_HANDLE);
   output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (!SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) ||
       !SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0))
-    die();
+    winfail();
   for (auto &h : {&input, &output}) {
     HANDLE copy;
     if (!DuplicateHandle(GetCurrentProcess(), *h, GetCurrentProcess(), &copy, 0,
                          FALSE, DUPLICATE_SAME_ACCESS))
-      die();
+      winfail();
     *h = copy;
   }
   freopen("NUL", "w", stdout);
   freopen("NUL", "r", stdin);
   freopen("NUL", "w", stderr);
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-                           LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                                LOAD_LIBRARY_SEARCH_SYSTEM32))
+    winfail();
 }
 static bool verified() {
   wchar_t dir[MAX_PATH];
@@ -370,11 +381,15 @@ static bool verified() {
 }
 int main() {
   isolate();
-  auto p = LoadLibraryW(L"NvParam.dll");
-  plugin = LoadLibraryW(L"P2PSDK_A.dll");
+  reply(5, 1);
+  auto p = library(L"NvParam.dll");
+  reply(5, 2);
+  plugin = library(L"P2PSDK_A.dll");
+  reply(5, 3);
   api<void (*)()>(p, "Init")();
   if (!api<bool (*)()>(p, "IsInit")())
     die();
+  reply(5, 4);
   auto set =
       api<void (*)(const Str &, const Str &, const Str &, bool, const Str &)>(
           p, "SetParam");
@@ -391,17 +406,32 @@ int main() {
     if (get(Str("SystemConfig"), Str(k), Str("")).read() != v)
       die();
   }
+  reply(5, 5);
   Callback<Target<Control>> cb;
   api<void (*)(const decltype(cb) &)>(plugin,
                                       "SetExecuteAsyncTaskCallBackFun")(cb);
+  reply(5, 6);
   task(63, "init");
+  reply(5, 7);
   for (int tick = 1; tick <= 400 && !ready; ++tick) {
     Sleep(50);
     if (!ready && tick % 40 == 20)
       task(17, "probe");
   }
-  if (!ready || !verified())
+  if (!ready)
     die();
+  reply(5, 8);
+  // The control callback can arrive before Windows finishes loading media.
+  // Retry the same direct-only module checks, never accept an unverified child.
+  bool checked = false;
+  for (int i = 0; i < 40 && !checked; ++i) {
+    checked = verified();
+    if (!checked)
+      Sleep(50);
+  }
+  if (!checked)
+    die();
+  reply(5, 9);
   // 8.18.1 stores its RPC server name immediately after the user vtable.
   auto user = *reinterpret_cast<char **>((char *)plugin + 0xbb7c8);
   if (!user)
@@ -409,9 +439,10 @@ int main() {
   auto &server = *reinterpret_cast<Str *>(user + 8);
   if (server.len == 0 || server.len > 256)
     die();
+  reply(5, 10);
   Callback<Stream> media;
   api<void (*)(const Str &, const decltype(media) &)>(
-      LoadLibraryW(L"NvRpc.dll"), "SetStreamCallback")(server, media);
+      library(L"NvRpc.dll"), "SetStreamCallback")(server, media);
   reply(0);
   for (;;) {
     switch (number()) {

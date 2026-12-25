@@ -1,0 +1,29 @@
+name: Windows helper startup
+on:
+  push:
+    branches: [qa/p2pa-start]
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: true
+          sparse-checkout: |
+            viewer/windows-rust/native
+            viewer/p2pa_native
+      - name: Build helper and check startup without signing in
+        shell: pwsh
+        working-directory: viewer/windows-rust
+        run: |
+          $ErrorActionPreference = "Stop"
+          g++ -O2 -static -std=c++17 native/bridge.cpp -o "$env:RUNNER_TEMP/ChannelOneA.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gcc -O2 -shared -static "-Wl,--export-all-symbols" ../p2pa_native/no_relay.c -o "$env:RUNNER_TEMP/NoRelay.dll"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -u native/check-startup.py
+          exit $LASTEXITCODE
