@@ -7,8 +7,7 @@ root = Path(os.environ['RUNNER_TEMP'])
 with tempfile.TemporaryDirectory(dir=root) as folder:
     work = Path(folder)
     (work / 'Db').mkdir()
-    (work / 'myeasylog.log').mkdir()
-    (work / 'log').touch()
+    (work / 'log').mkdir()
     shutil.copytree('native/Microsoft.VC90.CRT', work / 'Microsoft.VC90.CRT')
     shutil.copyfile('native/runtime.config', work / 'ChOneAEx.exe.config')
     (work / 'UpgradeDb').mkdir()
@@ -28,25 +27,10 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
                 (work / ('ChOneAEx.exe' if name == 'P2P_AEx.exe' else name)).write_bytes(data)
     shutil.copyfile(root / 'ChannelOneA.exe', work / 'ChannelOneA.exe')
     shutil.copyfile(root / 'NoRelay.dll', work / 'lvrtmp.dll')
-    import ctypes
-    ctypes.windll.kernel32.SetErrorMode(3)
-    for dll in ['msdmo.dll','lvmedia.dll','libfaac.dll']:
-        try:
-            lib = ctypes.WinDLL(dll if dll=='msdmo.dll' else str(work / dll))
-            print('Library check', dll, 'loaded')
-            import _ctypes
-            _ctypes.FreeLibrary(lib._handle)
-            del lib
-        except OSError as e:
-            print('Library check',dll, e.winerror)
     def observe():
         for image in ['ChOneAEx.exe', 'P2P_AEx.exe']:
             proc=subprocess.run(['tasklist','/FI','IMAGENAME eq '+image,'/NH'],capture_output=True)
             print('Player running',image,image.lower().encode() in proc.stdout.lower())
-    # Release probe modules before the isolated player starts.
-    if 'lib' in locals():
-        import _ctypes
-        _ctypes.FreeLibrary(lib._handle)
     child = subprocess.Popen([work / 'ChannelOneA.exe'], cwd=work, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=subprocess.CREATE_NO_WINDOW)
@@ -61,17 +45,12 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
             header = child.stdout.read(12)
             if len(header) != 12:
                 print('Runtime files', [(f.suffix, f.stat().st_size) for f in work.rglob('*') if f.suffix.lower() in ('.db','.log','.ini') and f.is_file()])
+                for f in work.rglob('*.log'):
+                    for ln in f.read_bytes().splitlines()[-12:]:
+                        if any(t in ln.lower() for t in [b'error', b'fail', b'cannot']):
+                            import re
+                            print("Startup diagnostic", ' '.join(re.findall(r'[a-zA-Z_]{3,}', ln.decode(errors='ignore')))[:140])
                 print('Early exit 0x%08X' % (child.wait(3) & 0xffffffff))
-                try:
-                    trial = subprocess.Popen([work / 'ChOneAEx.exe'], cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
-                    try:
-                        print("Player exit 0x%08X" % (trial.wait(3) & 0xffffffff))
-                    except subprocess.TimeoutExpired:
-                        trial.kill()
-                        trial.wait()
-                        print("Player launch successful")
-                except OSError as e:
-                    print("Player launch error",e.winerror)
                 raise SystemExit(1)
             kind, arg, size = struct.unpack('<III', header)
             if size or kind not in [0,5]:
