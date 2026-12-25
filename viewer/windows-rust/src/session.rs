@@ -56,6 +56,56 @@ pub enum TransportMode {
     Relay,
 }
 
+/// Each decoder owns one sender. Bound decoded RGBA frames waiting for the UI
+/// independently so a busy camera cannot fill memory or stall a sibling.
+struct VideoOutput {
+    source_id: String,
+    channel: u16,
+    queued: Arc<()>,
+    cancelled: Arc<AtomicBool>,
+}
+pub struct Delivery {
+    _permit: Arc<()>,
+    cancelled: Arc<AtomicBool>,
+    pub decoded: Instant,
+}
+impl Delivery {
+    pub fn valid(&self) -> bool {
+        !self.cancelled.load(Ordering::Acquire) && self.decoded.elapsed() < Duration::from_secs(5)
+    }
+}
+impl VideoOutput {
+    fn new(id: &str, channel: u16, cancelled: &Arc<AtomicBool>) -> Self {
+        Self {
+            source_id: id.to_owned(),
+            channel,
+            queued: Arc::new(()),
+            cancelled: cancelled.clone(),
+        }
+    }
+    fn send(&self, tx: &SessionSender, frame: DecodedFrame) {
+        // Keep up to three frames per channel (one for particularly large images).
+        let limit = if frame.rgba.len() > 8 * 1024 * 1024 {
+            1
+        } else {
+            3
+        };
+        if Arc::strong_count(&self.queued) > limit || self.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = tx.send(SessionEvent::Frame {
+            source_id: self.source_id.clone(),
+            channel: self.channel,
+            frame,
+            delivery: Some(Delivery {
+                _permit: self.queued.clone(),
+                cancelled: self.cancelled.clone(),
+                decoded: Instant::now(),
+            }),
+        });
+    }
+}
+
 pub enum SessionEvent {
     Status {
         source_id: String,
@@ -73,6 +123,7 @@ pub enum SessionEvent {
         source_id: String,
         channel: u16,
         frame: DecodedFrame,
+        delivery: Option<Delivery>,
     },
     Stopped {
         source_id: String,
@@ -80,8 +131,40 @@ pub enum SessionEvent {
     },
 }
 
+impl SessionEvent {
+    pub fn source(&self) -> &str {
+        match self {
+            Self::Status { source_id, .. }
+            | Self::Transport { source_id, .. }
+            | Self::ChannelCount { source_id, .. }
+            | Self::Frame { source_id, .. }
+            | Self::Stopped { source_id, .. } => source_id,
+        }
+    }
+}
+
+// The cancellation token is unique even while the preceding connection's
+// final events are still waiting in the UI queue.
+pub enum AppEvent {
+    Playback(Arc<AtomicBool>, SessionEvent),
+    Probe(String),
+}
+#[derive(Clone)]
+pub struct SessionSender {
+    tx: mpsc::Sender<AppEvent>,
+    token: Arc<AtomicBool>,
+}
+impl SessionSender {
+    pub fn send(&self, event: SessionEvent) -> Result<(), ()> {
+        self.tx
+            .send(AppEvent::Playback(self.token.clone(), event))
+            .map_err(|_| ())
+    }
+}
+
 pub enum SessionCommand {
     SetChannels(Vec<(u16, u8)>),
+    Restart((u16, u8)),
     Stop,
 }
 
@@ -89,23 +172,52 @@ pub struct SessionHandle {
     #[allow(dead_code)]
     pub source_id: String,
     stop: Arc<AtomicBool>,
+    reconnect: Arc<AtomicBool>,
     cmd_tx: mpsc::Sender<SessionCommand>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl SessionHandle {
+    pub fn owns(&self, token: &Arc<AtomicBool>) -> bool {
+        Arc::ptr_eq(&self.stop, token) && !token.load(Ordering::Acquire)
+    }
+    pub fn set_auto_reconnect(&self, enabled: bool) {
+        self.reconnect.store(enabled, Ordering::Release);
+    }
+    #[cfg(test)]
+    pub fn sender(&self, tx: mpsc::Sender<AppEvent>) -> SessionSender {
+        SessionSender {
+            tx,
+            token: self.stop.clone(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn mock(source_id: &str) -> Self {
-        Self {
-            source_id: source_id.into(),
-            stop: Arc::new(AtomicBool::new(false)),
-            cmd_tx: mpsc::channel().0,
-            thread: None,
-        }
+        Self::mock_with_commands(source_id).0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mock_with_commands(source_id: &str) -> (Self, mpsc::Receiver<SessionCommand>) {
+        let (cmd_tx, rx) = mpsc::channel();
+        (
+            Self {
+                source_id: source_id.into(),
+                stop: Arc::new(AtomicBool::new(false)),
+                reconnect: Arc::new(AtomicBool::new(true)),
+                cmd_tx,
+                thread: None,
+            },
+            rx,
+        )
     }
 
     pub fn set_channels(&self, channels: Vec<(u16, u8)>) {
         let _ = self.cmd_tx.send(SessionCommand::SetChannels(channels));
+    }
+
+    pub fn restart_channel(&self, key: (u16, u8)) {
+        let _ = self.cmd_tx.send(SessionCommand::Restart(key));
     }
 
     pub fn request_stop(&self) {
@@ -132,16 +244,33 @@ pub fn spawn_source_session(
     initial_channels: Vec<(u16, u8)>,
     allow_relay: bool,
     auto_reconnect: bool,
-    events_tx: mpsc::Sender<SessionEvent>,
+    events_tx: mpsc::Sender<AppEvent>,
     repaint_cb: Arc<dyn Fn() + Send + Sync>,
 ) -> SessionHandle {
     let source_id = spec.source_id.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_clone = stop.clone();
+    let events_tx = SessionSender {
+        tx: events_tx,
+        token: stop.clone(),
+    };
+    let reconnect = Arc::new(AtomicBool::new(auto_reconnect));
+    let auto_reconnect = reconnect.clone();
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let desired = Arc::new(Mutex::new(dedup_channels(initial_channels)));
 
     let handle = thread::spawn(move || {
+        if crate::demo::is_camera(&spec) {
+            crate::demo::run(
+                &spec,
+                desired.lock().unwrap().clone(),
+                cmd_rx,
+                &stop_clone,
+                &events_tx,
+                repaint_cb,
+            );
+            return;
+        }
         let mut backoff = 2u64;
         loop {
             if stop_clone.load(Ordering::Relaxed) {
@@ -155,7 +284,7 @@ pub fn spawn_source_session(
                     &stop_clone,
                     &events_tx,
                     &repaint_cb,
-                    auto_reconnect,
+                    &auto_reconnect,
                 ),
                 SourceKind::Lan => run_lan_attempt(
                     &spec,
@@ -191,7 +320,7 @@ pub fn spawn_source_session(
                 Err(e) => e,
             };
 
-            if !auto_reconnect {
+            if !auto_reconnect.load(Ordering::Acquire) {
                 let _ = events_tx.send(SessionEvent::Stopped {
                     source_id: spec.source_id.clone(),
                     message: err_msg,
@@ -208,6 +337,14 @@ pub fn spawn_source_session(
 
             let wait_until = Instant::now() + Duration::from_secs(backoff);
             while Instant::now() < wait_until && !stop_clone.load(Ordering::Relaxed) {
+                if !auto_reconnect.load(Ordering::Acquire) {
+                    let _ = events_tx.send(SessionEvent::Stopped {
+                        source_id: spec.source_id.clone(),
+                        message: err_msg,
+                    });
+                    repaint_cb();
+                    return;
+                }
                 while let Ok(cmd) = cmd_rx.try_recv() {
                     match cmd {
                         SessionCommand::SetChannels(chs) => {
@@ -215,6 +352,7 @@ pub fn spawn_source_session(
                                 *g = dedup_channels(chs);
                             }
                         }
+                        SessionCommand::Restart(_) => {} // Already reconnecting.
                         SessionCommand::Stop => {
                             stop_clone.store(true, Ordering::Relaxed);
                         }
@@ -230,6 +368,7 @@ pub fn spawn_source_session(
         source_id,
         stop,
         cmd_tx,
+        reconnect,
         thread: Some(handle),
     }
 }
@@ -249,7 +388,7 @@ fn dedup_channels(channels: Vec<(u16, u8)>) -> Vec<(u16, u8)> {
 }
 
 fn send_status(
-    tx: &mpsc::Sender<SessionEvent>,
+    tx: &SessionSender,
     source_id: &str,
     text: impl Into<String>,
     repaint: &Arc<dyn Fn() + Send + Sync>,
@@ -264,7 +403,7 @@ fn send_status(
 fn run_rtsp_attempt(
     spec: &SourceSpec,
     stop: &Arc<AtomicBool>,
-    events_tx: &mpsc::Sender<SessionEvent>,
+    events_tx: &SessionSender,
     repaint: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let url = spec.url.trim();
@@ -276,15 +415,11 @@ fn run_rtsp_attempt(
         source_id: spec.source_id.clone(),
         mode: TransportMode::Direct,
     });
-    let sid = spec.source_id.clone();
+    let output = VideoOutput::new(&spec.source_id, 1, stop);
     let tx = events_tx.clone();
     let rp = repaint.clone();
     run_rtsp_ffmpeg(url, stop, &move |frame| {
-        let _ = tx.send(SessionEvent::Frame {
-            source_id: sid.clone(),
-            channel: 1,
-            frame,
-        });
+        output.send(&tx, frame);
         rp();
     })
 }
@@ -294,6 +429,14 @@ const A_WARMUP_LIMIT: Duration = Duration::from_secs(3);
 const A_LEAD_SLOW: Duration = Duration::from_secs(2);
 const A_START_TIMEOUT: Duration = Duration::from_secs(7);
 const A_IDLE_TIMEOUT: Duration = Duration::from_secs(25);
+const A_DECODE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn decode_overdue(first: &OnceLock<Instant>, decoded: &AtomicBool, now: Instant) -> bool {
+    !decoded.load(Ordering::Acquire)
+        && first
+            .get()
+            .is_some_and(|start| now.saturating_duration_since(*start) >= A_DECODE_TIMEOUT)
+}
 
 fn can_open_a(
     now: Instant,
@@ -312,6 +455,7 @@ struct AStream {
     opened: Instant,
     slow_after: Duration,
     first_packet: Arc<OnceLock<Instant>>,
+    decoded: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -328,9 +472,9 @@ fn run_a_attempt(
     desired: &Arc<Mutex<Vec<(u16, u8)>>>,
     cmd_rx: &mpsc::Receiver<SessionCommand>,
     stop: &Arc<AtomicBool>,
-    events_tx: &mpsc::Sender<SessionEvent>,
+    events_tx: &SessionSender,
     repaint: &Arc<dyn Fn() + Send + Sync>,
-    auto_reconnect: bool,
+    reconnect: &AtomicBool,
 ) -> Result<(), String> {
     let client = spec.a_client.as_ref().ok_or("No P2P(A) sign-in.")?;
     let recorder = client
@@ -355,17 +499,27 @@ fn run_a_attempt(
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 SessionCommand::Stop => return Ok(()),
+                SessionCommand::Restart(key) => {
+                    if feeds.remove(&key).is_some() {
+                        batch.retain(|k| *k != key);
+                        retried.insert(key);
+                        retry.insert(key, Some(Instant::now() + Duration::from_millis(500)));
+                    }
+                }
                 SessionCommand::SetChannels(channels) => {
                     let next = dedup_channels(channels);
                     if next == targets {
                         continue;
                     }
+                    // Reordering for a maximized tile leaves the startup sample intact.
+                    if targets.len() != next.len() || next.iter().any(|k| !targets.contains(k)) {
+                        batch = next
+                            .iter()
+                            .copied()
+                            .filter(|k| !feeds.contains_key(k) && !retry.contains_key(k))
+                            .collect();
+                    }
                     targets = next;
-                    batch = targets
-                        .iter()
-                        .copied()
-                        .filter(|k| !feeds.contains_key(k) && !retry.contains_key(k))
-                        .collect();
                     *desired.lock().unwrap() = targets.clone();
                 }
             }
@@ -399,10 +553,27 @@ fn run_a_attempt(
             }
         }
         let interval = recorder.open_interval();
+        let auto_reconnect = reconnect.load(Ordering::Acquire);
+        if auto_reconnect {
+            retry.retain(|_, deadline| deadline.is_some());
+        } else {
+            for deadline in retry.values_mut() {
+                *deadline = None;
+            }
+        }
         for &key @ (ch, quality) in &targets {
             if let Some(stream) = feeds.get(&key) {
-                if !stream.worker.is_finished() {
+                let overdue = decode_overdue(&stream.first_packet, &stream.decoded, Instant::now());
+                if !stream.worker.is_finished() && !overdue {
                     continue;
+                }
+                if overdue {
+                    send_status(
+                        events_tx,
+                        &spec.source_id,
+                        format!("P2P(A) · Channel {ch} received packets but no video."),
+                        repaint,
+                    );
                 }
                 // A rejected channel is local to this slot. Preserve other live feeds.
                 feeds.remove(&key);
@@ -433,6 +604,8 @@ fn run_a_attempt(
             last_open = Some(Instant::now());
             let first_packet = Arc::new(OnceLock::new());
             let first = first_packet.clone();
+            let decoded = Arc::new(AtomicBool::new(false));
+            let has_video = decoded.clone();
             let receiving = receiving.clone();
             let fast_retry = auto_reconnect && !retried.contains(&key);
             let sid = spec.source_id.clone();
@@ -446,10 +619,12 @@ fn run_a_attempt(
                 let frame_sid = sid.clone();
                 let frame_rp = rp.clone();
                 let frame_done = done.clone();
+                let output = VideoOutput::new(&frame_sid, ch, &frame_done);
                 let mut decoder = StreamDecoder::new(Arc::new(move |frame| {
                     if frame_done.load(Ordering::Acquire) {
                         return;
                     }
+                    has_video.store(true, Ordering::Release);
                     if !active.swap(true, Ordering::AcqRel) {
                         let _ = frame_tx.send(SessionEvent::Transport {
                             source_id: frame_sid.clone(),
@@ -457,11 +632,7 @@ fn run_a_attempt(
                         });
                         send_status(&frame_tx, &frame_sid, "P2P(A) · Direct only", &frame_rp);
                     }
-                    let _ = frame_tx.send(SessionEvent::Frame {
-                        source_id: frame_sid.clone(),
-                        channel: ch,
-                        frame,
-                    });
+                    output.send(&frame_tx, frame);
                     frame_rp();
                 }));
                 let mut codec = crate::decoder::CODEC_H264;
@@ -504,6 +675,7 @@ fn run_a_attempt(
                         A_WARMUP_LIMIT
                     },
                     first_packet,
+                    decoded,
                     cancelled,
                     worker,
                 },
@@ -519,7 +691,7 @@ fn run_lan_attempt(
     desired: &Arc<Mutex<Vec<(u16, u8)>>>,
     cmd_rx: &mpsc::Receiver<SessionCommand>,
     stop: &Arc<AtomicBool>,
-    events_tx: &mpsc::Sender<SessionEvent>,
+    events_tx: &SessionSender,
     repaint: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     if spec.host.trim().is_empty() {
@@ -630,6 +802,16 @@ fn run_lan_attempt(
                     });
                     sync_channels(&mut open_streams, &clean);
                 }
+                SessionCommand::Restart(key) => {
+                    let list = desired.lock().unwrap().clone();
+                    if list.contains(&key) {
+                        decoders.remove(&key.0);
+                        if let Some((id, token)) = open_streams.remove(&key) {
+                            sdk.close_channel(id, token);
+                        }
+                        sync_channels(&mut open_streams, &list);
+                    }
+                }
                 SessionCommand::Stop => {
                     stop.store(true, Ordering::Relaxed);
                 }
@@ -650,16 +832,11 @@ fn run_lan_attempt(
                     continue;
                 }
                 let dec = decoders.entry(pkt.channel).or_insert_with(|| {
-                    let sid = spec.source_id.clone();
-                    let ch = pkt.channel;
+                    let output = VideoOutput::new(&spec.source_id, pkt.channel, stop);
                     let tx = events_tx.clone();
                     let rp = repaint.clone();
                     StreamDecoder::new(Arc::new(move |frame| {
-                        let _ = tx.send(SessionEvent::Frame {
-                            source_id: sid.clone(),
-                            channel: ch,
-                            frame,
-                        });
+                        output.send(&tx, frame);
                         rp();
                     }))
                 });
@@ -686,7 +863,7 @@ fn run_easylive_attempt(
     cmd_rx: &mpsc::Receiver<SessionCommand>,
     allow_relay: bool,
     stop: &Arc<AtomicBool>,
-    events_tx: &mpsc::Sender<SessionEvent>,
+    events_tx: &SessionSender,
     repaint: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), String> {
     let account = spec
@@ -852,6 +1029,16 @@ fn run_easylive_attempt(
                                 .any(|key| key.0 == *ch && open_channels.contains(key))
                         });
                         let _ = apply_diff(&mut p2p, &mut open_channels, &clean, relay_mode);
+                    }
+                }
+                SessionCommand::Restart(key) => {
+                    let list = desired.lock().unwrap().clone();
+                    if started && list.contains(&key) {
+                        decoders.remove(&key.0);
+                        if open_channels.remove(&key) {
+                            p2p.close_stream(key.0, key.1);
+                        }
+                        let _ = apply_diff(&mut p2p, &mut open_channels, &list, relay_mode);
                     }
                 }
                 SessionCommand::Stop => {
@@ -1043,16 +1230,11 @@ fn run_easylive_attempt(
                     return Err("Direct P2P policy violated. Video stopped.".into());
                 }
                 let dec = decoders.entry(pkt.channel).or_insert_with(|| {
-                    let sid = spec.source_id.clone();
-                    let ch = pkt.channel;
+                    let output = VideoOutput::new(&spec.source_id, pkt.channel, stop);
                     let tx = events_tx.clone();
                     let rp = repaint.clone();
                     StreamDecoder::new(Arc::new(move |frame| {
-                        let _ = tx.send(SessionEvent::Frame {
-                            source_id: sid.clone(),
-                            channel: ch,
-                            frame,
-                        });
+                        output.send(&tx, frame);
                         rp();
                     }))
                 });
@@ -1074,6 +1256,48 @@ fn run_easylive_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuous_undecodable_packets_cannot_postpone_first_frame_deadline() {
+        let first = OnceLock::new();
+        let start = Instant::now();
+        let decoded = AtomicBool::new(false);
+        assert!(!decode_overdue(&first, &decoded, start + A_DECODE_TIMEOUT));
+        for second in 0..=31 {
+            let now = start + Duration::from_secs(second);
+            first.get_or_init(|| now);
+            assert_eq!(decode_overdue(&first, &decoded, now), second >= 30);
+        }
+        decoded.store(true, Ordering::Release);
+        assert!(!decode_overdue(&first, &decoded, start + A_DECODE_TIMEOUT));
+    }
+
+    #[test]
+    fn decoded_backlog_is_bounded_and_cancelled_frames_expire() {
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tx = SessionSender {
+            tx,
+            token: stop.clone(),
+        };
+        let out = VideoOutput::new("test", 1, &stop);
+        for _ in 0..100 {
+            out.send(
+                &tx,
+                DecodedFrame {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![1; 4],
+                },
+            );
+        }
+        let frames = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(frames.len(), 3);
+        stop.store(true, Ordering::Release);
+        assert!(frames
+            .iter()
+            .all(|e| matches!(e,AppEvent::Playback(_,SessionEvent::Frame{delivery:Some(d),..}) if !d.valid())));
+    }
 
     #[test]
     fn a_grid_opens_first_immediately_then_waits_for_video_or_timeout() {
@@ -1148,6 +1372,10 @@ mod tests {
         let mut handle =
             spawn_source_session(spec, vec![(1, 1)], false, false, tx, Arc::new(|| {}));
         let ev = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let AppEvent::Playback(token, ev) = ev else {
+            panic!()
+        };
+        assert!(handle.owns(&token));
         match ev {
             SessionEvent::Stopped { source_id, message } => {
                 assert_eq!(source_id, "rtsp-bad");
@@ -1160,7 +1388,8 @@ mod tests {
 
     #[test]
     fn session_rtsp_streams_real_video_frames_end_to_end() {
-        use crate::decoder::{find_ffmpeg, DecodedFrame, Mp4Recorder};
+        use crate::decoder::{find_ffmpeg, DecodedFrame};
+        use crate::recorder::Mp4Recorder;
         use std::sync::atomic::AtomicUsize;
         if find_ffmpeg().is_none() {
             return;
@@ -1176,7 +1405,11 @@ mod tests {
             })
             .unwrap();
         }
-        let (saved, written) = rec.close();
+        let (saved, written) = rec
+            .close()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
         assert_eq!(written, 8);
 
         let (tx, rx) = mpsc::channel();
@@ -1212,7 +1445,13 @@ mod tests {
         let mut frame_count = 0usize;
         let deadline = Instant::now() + Duration::from_secs(6);
         while Instant::now() < deadline {
-            match rx.recv_timeout(Duration::from_millis(200)) {
+            match rx.recv_timeout(Duration::from_millis(200)).map(|ev| {
+                let AppEvent::Playback(token, ev) = ev else {
+                    panic!()
+                };
+                assert!(handle.owns(&token));
+                ev
+            }) {
                 Ok(SessionEvent::Transport {
                     source_id,
                     mode: TransportMode::Direct,
@@ -1224,6 +1463,7 @@ mod tests {
                     source_id,
                     channel,
                     frame,
+                    ..
                 }) => {
                     assert_eq!(source_id, "rtsp-e2e");
                     assert_eq!(channel, 1);
@@ -1249,5 +1489,96 @@ mod tests {
             "expected decoded frames from session, got {frame_count}"
         );
         assert!(repaints.load(Ordering::Relaxed) >= frame_count);
+    }
+}
+
+pub fn test_connection(spec: &SourceSpec) -> Result<String, String> {
+    if crate::demo::is_camera(spec) {
+        return Ok("Simulated camera ready.".into());
+    }
+    match spec.kind {
+        SourceKind::P2pa => {
+            if spec
+                .a_client
+                .as_ref()
+                .is_some_and(|c| !c.is_closed() && c.recorder(&spec.device_sn).is_some())
+            {
+                Ok("Signed in and listed by Easy7.".into())
+            } else {
+                Err("Sign in to P2P(A) again.".into())
+            }
+        }
+        SourceKind::EasyLive => {
+            let acct = spec.cloud_account.as_ref().ok_or("Sign in to EasyLive.")?;
+            if EasyLiveClient::default().device_online(acct, &spec.device_sn)? {
+                Ok("EasyLive reports the recorder online.".into())
+            } else {
+                Err("EasyLive reports the recorder offline.".into())
+            }
+        }
+        SourceKind::Lan => {
+            let sdk = NetSdk::global()?;
+            let id = sdk.logon(&spec.host, spec.port, &spec.username, &spec.password)?;
+            let mut result = Err("Recorder login failed or timed out.".into());
+            for _ in 0..30 {
+                match sdk.logon_status(id) {
+                    LOGON_SUCCESS => {
+                        result = Ok("Recorder login verified.".into());
+                        break;
+                    }
+                    LOGON_ING | LOGON_RETRY | LOGON_DSMING => {
+                        thread::sleep(Duration::from_millis(500))
+                    }
+                    _ => break,
+                }
+            }
+            sdk.logoff(id);
+            result
+        }
+        SourceKind::Rtsp => {
+            use std::process::{Command, Stdio};
+            let mut cmd = Command::new(
+                crate::decoder::find_ffmpeg()
+                    .ok_or("FFmpeg is missing. Extract the entire ZIP.")?,
+            );
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            if spec.url.to_ascii_lowercase().starts_with("rtsp") {
+                cmd.args(["-rtsp_transport", "tcp"]);
+            }
+            let mut child = cmd
+                .args([
+                    "-i",
+                    &spec.url,
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "Could not launch FFmpeg.")?;
+            for _ in 0..100 {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return if status.success() {
+                        Ok("Video stream opened.".into())
+                    } else {
+                        Err("Unable to open the video stream.".into())
+                    };
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("Video connection timed out.".into())
+        }
     }
 }

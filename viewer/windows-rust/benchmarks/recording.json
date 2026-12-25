@@ -1,0 +1,10 @@
+{
+    "streams": [
+        {
+            "width": 320,
+            "height": 180,
+            "duration": "5.015000",
+            "nb_read_frames": "60"
+        }
+    ]
+}

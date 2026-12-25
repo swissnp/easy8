@@ -55,6 +55,14 @@ impl Recorder {
         }
     }
 
+    pub fn remaining(&self) -> u8 {
+        *self.clean_starts_needed.lock().unwrap()
+    }
+
+    pub fn restore(&self, count: u8) {
+        *self.clean_starts_needed.lock().unwrap() = count.min(3);
+    }
+
     pub fn observe_startup(&self, clean: bool) {
         let mut remaining = self.clean_starts_needed.lock().unwrap();
         *remaining = if clean {
@@ -430,8 +438,10 @@ impl Client {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
-    pub fn switching(&self) {
-        *self.switch_until.lock().unwrap() = Some(Instant::now() + Duration::from_millis(550));
+    pub fn switching(&self, stable: bool) {
+        let until = Instant::now() + Duration::from_millis(if stable { 550 } else { 800 });
+        let mut current = self.switch_until.lock().unwrap();
+        *current = (*current).max(Some(until));
     }
     pub fn switch_until(&self) -> Option<Instant> {
         *self.switch_until.lock().unwrap()
@@ -527,6 +537,9 @@ mod tests {
         a.observe_startup(false);
         assert_eq!(devices[0].open_interval(), slow);
         assert_eq!(devices[1].open_interval(), fast);
+        let restored = parse(&json!([{"iotId":"a"}])).unwrap();
+        restored[0].restore(a.remaining());
+        assert_eq!(restored[0].open_interval(), slow);
         a.observe_startup(true);
         a.observe_startup(false);
         for expected in [slow, slow, fast, fast] {
@@ -622,8 +635,10 @@ while num()==4:num()
         assert!(!client.is_closed());
         assert!(client.switch_until().is_none());
         let switched = Instant::now();
-        client.switching();
+        client.switching(true);
         assert!(client.switch_until().unwrap() >= switched + Duration::from_millis(550));
+        client.switching(false);
+        assert!(client.switch_until().unwrap() >= switched + Duration::from_millis(800));
         let a = client.play("a", 1, 1).unwrap();
         let b = client.play("b", 1, 1).unwrap();
         let timeout = Duration::from_secs(2);

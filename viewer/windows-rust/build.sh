@@ -44,10 +44,11 @@ if [ -d "$DIR/dlls" ]; then
     done
 fi
 
-if [ -f "$DIR/ffmpeg.exe" ]; then
-    cp "$DIR/ffmpeg.exe" "$DIR/dist/ffmpeg.exe"
-    files+=(ffmpeg.exe)
-fi
+echo "==> Building the decoder and checking shared Windows FFmpeg..."
+ffmpeg_files="$(python3 package_ffmpeg.py)"
+while IFS= read -r name; do
+    files+=("$name")
+done <<< "$ffmpeg_files"
 
 cat > "$DIR/dist/README.txt" <<'EOF'
 Channel One — Portable Windows x64 Edition (Rust)
@@ -55,11 +56,12 @@ Channel One — Portable Windows x64 Edition (Rust)
 
 Quick Start
 -----------
-1. Double-click `channel-one.exe` (no installation or admin privileges required).
+1. Extract the entire ZIP, then double-click `channel-one.exe`. Keep the
+   libav and p2pa folders beside the viewer. No installation is required.
 2. Click "+ EasyLive" to sync both V3 and P2P(A) with one sign-in, or
    "+ LAN / RTSP" to add local Tiandy NVRs or RTSP cameras.
-3. Click any channel in the left sidebar to assign it to the selected tile,
-   or click "Fill Grid" to populate the entire video wall at once.
+3. Select a recorder and click "Fill grid" to populate the video wall, or
+   drag a channel to a tile. Use the arrows to move between pages.
 
 Included Tiandy SDK DLLs (Windows x64)
 --------------------------------------
@@ -73,10 +75,15 @@ Included Tiandy SDK DLLs (Windows x64)
 
 H.264 / HEVC Decoding & MP4 Recording
 -------------------------------------
-- MJPEG streams and PNG snapshots work with zero external tools.
-- For H.264 / HEVC video decoding, RTSP streams, and MP4 recording:
-  Place `ffmpeg.exe` in this folder (next to `channel-one.exe`) or install
-  FFmpeg in Windows PATH (`winget install Gyan.FFmpeg.Essentials`).
+- libav/channel-video.dll decodes H.264 and HEVC directly in the viewer.
+  RTSP and MP4 recording use libav/ffmpeg.exe. Keep libav/ffprobe.exe
+  for checking the saved frame count and decoding the first frame.
+  No separate FFmpeg installation is required.
+- The bundled FFmpeg 9.1 build is distributed under GPLv3.
+  See libav/FFmpeg-LICENSE.txt and libav/FFmpeg-README.txt for the license, source
+  revision and full build configuration. The original Windows build is at
+  https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build-shared.7z
+  FFmpeg source is at https://github.com/FFmpeg/FFmpeg/commit/74e4393595
 
 Security & Privacy
 ------------------
@@ -86,7 +93,8 @@ Security & Privacy
 - Keep me signed in saves the V3 token. Successful P2P(A) sync also saves
   your account password in Credential Manager to log in on the next launch.
   Uncheck it for a temporary session. Stream decrypt keys stay in memory.
-- Older V3 sessions need one fresh + EasyLive sign-in to add A.
+- Use P2P(A) only to add an Easy7 sign-in separately from V3.
+- To check the interface without connecting to cameras, launch channel-one.exe --demo.
 - Keep the p2pa folder with the viewer. It holds the Easy7 8.18.1 runtime.
   P2P(A) is experimental and direct only. The relay switch affects V3 only.
   The A worker runs in a temporary folder with a clean factory profile.
@@ -98,8 +106,13 @@ Using the grid
 - The last grid reopens automatically. Disable resume from Views to open paused.
 - Use each recorder's color swatch for a custom accent.
 - Auto quality switches large or maximized tiles to Mainstream. Fit / Fill changes framing.
-- In Rotation, choose Skip inactive cameras, Always fill grid and Prefetch next page.
+- Use the interval menu next to Rotate to choose cameras across recorders,
+  skip inactive cameras, fill the grid and prefetch the next page.
 - Prefetch uses additional bandwidth for up to 3 seconds before each automatic page change.
+- Keep recent cameras warm (12s) is enabled by default. Turn it off in the interval menu
+  to conserve bandwidth and decoder capacity. Up to 16 direct feeds stay active.
+- Auto-reconnect retries a frozen camera after 8 seconds without decoded video.
+- Channel One remembers the startup interval for each P2P(A) recorder.
 - Press F11 for a grid-only view. Press Esc to return.
 EOF
 
@@ -128,7 +141,7 @@ PY
 echo "==> Packaging ChannelOne-Windows-x64.zip..."
 # Only stage build outputs. A user may have settings or recordings in dist.
 archive="$(mktemp "$DIR/.ChannelOne.XXXXXX")"
-(cd "$DIR/dist" && zip -q - "${files[@]}") > "$archive"
+(cd "$DIR/dist" && zip -q -MM - "${files[@]}") > "$archive"
 unzip -tq "$archive"
 mv "$archive" "$DIR/ChannelOne-Windows-x64.zip"
 

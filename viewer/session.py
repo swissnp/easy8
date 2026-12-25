@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from queue import SimpleQueue, Empty
 import secrets
 import select
 import socket
@@ -136,6 +137,7 @@ class Session:
         self._open_channels: set[tuple[int, int]] = set()
         self._a_slots: dict[tuple[int, int], int] = {}
         self._a_changed = threading.Event()
+        self._restart = SimpleQueue()
         self._desired_channels: list[tuple[int, int]] = [(1, 1)]
         self._ready_for_streams = False
         self._relay_mode = False
@@ -169,10 +171,31 @@ class Session:
             return
         self._apply_channel_diff()
 
+    def restart_channel(self, key):
+        """Queue a per-camera restart on the session thread, including relay URL refresh."""
+        self._restart.put(key)
+        self._a_changed.set()
+
+    def _restart_requests(self):
+        keys = set()
+        while True:
+            try:
+                keys.add(self._restart.get_nowait())
+            except Empty:
+                return keys.intersection(self._desired_channels)
+
+    def _restart_helper_channels(self):
+        restart = self._restart_requests()
+        if restart:
+            for ch, st in restart.intersection(self._open_channels):
+                self._send_helper(f'CLOSE {ch} {st}')
+                self._open_channels.discard((ch, st))
+            self._apply_channel_diff()
+
     def _apply_channel_diff(self) -> None:
         target = set(self._desired_channels)
         to_close = sorted(self._open_channels - target)
-        to_open = sorted(target - self._open_channels)
+        to_open = [key for key in self._desired_channels if key not in self._open_channels]
         for ch, st in to_close:
             self._send_helper(f'CLOSE {ch} {st}')
             self._open_channels.discard((ch, st))
@@ -353,6 +376,8 @@ class Session:
             default_errors.update(error_map)
         while len(buf) < n:
             self.step()
+            if self._ready_for_streams and not self._restart.empty():
+                self._restart_helper_channels()
             if deadline is not None and time.monotonic() > deadline:
                 raise Problem('Receiver timed out.')
             if not select.select([self.proc.stdout], [], [], 0.25)[0]:
@@ -841,7 +866,8 @@ class Session:
                 self._a_changed.clear()
                 if client.closed.is_set():
                     raise Problem('P2P(A) helper stopped. Sign in again.')
-                desired = set(self._desired_channels)
+                ordered = self._desired_channels
+                desired = set(ordered)
                 if desired != previous:
                     # Score each new group once. Cancelled pages, single opens,
                     # and retries do not count as successful grid starts.
@@ -857,6 +883,11 @@ class Session:
                     retire(key)
                 for key in retry_after.keys() - desired:
                     del retry_after[key]
+                for key in self._restart_requests().intersection(slots):
+                    retire(key)
+                    batch.discard(key)
+                    retried.add(key)
+                    retry_after[key] = now + 0.5
                 if batch:
                     slow = any(streams[k].slow_start(now) for k in batch if k in streams)
                     if slow or all(k in streams and streams[k].first_packet is not None for k in batch):
@@ -873,7 +904,9 @@ class Session:
                         retried.add(key)
                         self.status(f'P2P(A) · Channel {key[0]} unavailable · {policy}')
                 interval = recorder.pacing.interval
-                for key in sorted(desired - slots.keys()):
+                for key in ordered:
+                    if key in slots:
+                        continue
                     # Re-read the latest grid between opens. A page change can
                     # cancel the rest of this batch without blocking the UI.
                     if self.stop.is_set() or (last_open is not None and now < last_open + interval):

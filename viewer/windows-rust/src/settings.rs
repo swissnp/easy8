@@ -63,11 +63,17 @@ pub struct AppSettings {
     pub allow_relay: bool,
     #[serde(default = "default_true")]
     pub auto_reconnect: bool,
+    #[serde(default = "default_true")]
+    pub warm_standby: bool,
+    #[serde(default)]
+    pub recorder_pacing: BTreeMap<String, u8>,
     #[serde(default = "default_rotate_interval")]
     pub rotate_interval: u32,
-    /// `"all"` or `"selected"`
+    /// Active grid sources, all, selected source, or custom cameras.
     #[serde(default = "default_rotate_scope")]
     pub rotate_scope: String,
+    #[serde(default)]
+    pub tour_cameras: BTreeMap<String, Vec<u16>>,
     #[serde(default = "default_true")]
     pub rotate_pause_maximized: bool,
     #[serde(default)]
@@ -80,6 +86,8 @@ pub struct AppSettings {
     pub last_grid: Option<View>,
     #[serde(default)]
     pub remembered: Vec<String>,
+    #[serde(default)]
+    pub standalone_a: Option<String>,
     #[serde(default = "default_true")]
     pub resume_live: bool,
     #[serde(default = "default_true")]
@@ -104,10 +112,10 @@ fn default_true() -> bool {
     true
 }
 fn default_rotate_interval() -> u32 {
-    10
+    15
 }
 fn default_rotate_scope() -> String {
-    "all".into()
+    "active".into()
 }
 
 impl Default for AppSettings {
@@ -117,14 +125,18 @@ impl Default for AppSettings {
             default_stream: default_stream(),
             allow_relay: false,
             auto_reconnect: true,
+            warm_standby: true,
+            recorder_pacing: BTreeMap::new(),
             rotate_interval: default_rotate_interval(),
             rotate_scope: default_rotate_scope(),
+            tour_cameras: BTreeMap::new(),
             rotate_pause_maximized: true,
             custom_sources: Vec::new(),
             colors: BTreeMap::new(),
             views: BTreeMap::new(),
             last_grid: None,
             remembered: Vec::new(),
+            standalone_a: None,
             resume_live: true,
             auto_quality: true,
             prefetch: true,
@@ -136,6 +148,25 @@ impl Default for AppSettings {
 }
 
 pub fn default_settings_path() -> PathBuf {
+    if crate::demo::enabled() {
+        if let Some(path) = crate::demo::capture_path() {
+            return path.with_extension("preview-settings");
+        }
+        return std::env::var_os(if cfg!(windows) {
+            "LOCALAPPDATA"
+        } else {
+            "HOME"
+        })
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ""
+        })
+        .join("ChannelOneRustPreview")
+        .join("settings.json");
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             return dir.join("settings.json");
@@ -170,6 +201,8 @@ mod tests {
         let mut s = AppSettings::default();
         s.layout = "4x3".into();
         s.rotate_interval = 15;
+        s.warm_standby = false;
+        s.recorder_pacing.insert("a".repeat(64), 2);
         s.custom_sources.push(SavedSource {
             source_id: "lan-1".into(),
             name: "Office NVR".into(),

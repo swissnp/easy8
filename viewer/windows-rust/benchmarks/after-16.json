@@ -1,0 +1,50 @@
+[
+  {
+    "view": "qt",
+    "all_started_ms": 25,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.933,
+    "rss_sum_mib": 166.5
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 35,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.593,
+    "rss_sum_mib": 58.9
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 34,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.179,
+    "rss_sum_mib": 59.5
+  },
+  {
+    "view": "qt",
+    "all_started_ms": 22,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.971,
+    "rss_sum_mib": 168.8
+  },
+  {
+    "view": "qt",
+    "all_started_ms": 23,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.898,
+    "rss_sum_mib": 169.1
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 23,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.192,
+    "rss_sum_mib": 58.5
+  }
+]

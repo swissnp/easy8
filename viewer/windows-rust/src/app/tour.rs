@@ -82,14 +82,100 @@ impl ChannelOneApp {
         }
     }
 
-    fn tour_playlist(&self) -> Vec<Camera> {
+    fn grid_sources(&self) -> HashSet<String> {
+        self.tiles
+            .iter()
+            .take(self.layout.count())
+            .filter_map(|t| t.assignment.as_ref().map(|a| a.source_id.clone()))
+            .collect()
+    }
+
+    pub(super) fn tour_scope_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut changed = false;
+        for (id, title) in [
+            ("active", "Active sources in grid"),
+            ("all", "All configured sources"),
+            ("selected", "Selected source"),
+            ("custom", "Chosen cameras"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut self.settings.rotate_scope, id.into(), title)
+                .changed();
+        }
+        let count: usize = self.settings.tour_cameras.values().map(Vec::len).sum();
+        ui.menu_button(format!("Choose cameras ({count})"), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(310.)
+                .show(ui, |ui| {
+                    for source in &self.sources {
+                        let key = id_key(&source.source_id);
+                        ui.push_id(&key, |ui| {
+                            ui.collapsing(&source.name, |ui| {
+                                let chosen =
+                                    self.settings.tour_cameras.entry(key.clone()).or_default();
+                                let mut edited = false;
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("All").clicked() {
+                                        *chosen = source.channels.iter().map(|p| p.0).collect();
+                                        edited = true;
+                                    }
+                                    if ui.small_button("None").clicked() {
+                                        chosen.clear();
+                                        edited = true;
+                                    }
+                                });
+                                for (ch, name) in &source.channels {
+                                    let mut checked = chosen.contains(ch);
+                                    if ui
+                                        .checkbox(&mut checked, format!("{ch:02}  {name}"))
+                                        .changed()
+                                    {
+                                        if checked {
+                                            chosen.push(*ch);
+                                        } else {
+                                            chosen.retain(|c| c != ch);
+                                        }
+                                        edited = true;
+                                    }
+                                }
+                                if edited {
+                                    changed = true;
+                                    self.settings.rotate_scope = "custom".into();
+                                }
+                            });
+                        });
+                    }
+                });
+        });
+        if changed {
+            self.tour_sources.clear();
+            self.skipped.clear();
+            self.tour_page = 0;
+            if self.tour_active {
+                self.apply_tour_page(0, ctx);
+            }
+            self.save_current_settings();
+        }
+    }
+
+    pub(super) fn tour_playlist(&self) -> Vec<Camera> {
         self.sources
             .iter()
-            .filter(|s| {
-                self.settings.rotate_scope != "selected"
-                    || self.selected_source_id.as_ref() == Some(&s.source_id)
+            .filter(|s| match self.settings.rotate_scope.as_str() {
+                "selected" => self.selected_source_id.as_ref() == Some(&s.source_id),
+                "active" => {
+                    self.tour_sources.is_empty() || self.tour_sources.contains(&s.source_id)
+                }
+                _ => true,
             })
-            .flat_map(|s| s.channels.iter().map(|(ch, _)| (s.source_id.clone(), *ch)))
+            .flat_map(|s| {
+                let selected = self.settings.tour_cameras.get(&id_key(&s.source_id));
+                let all = self.settings.rotate_scope != "custom";
+                s.channels
+                    .iter()
+                    .filter(move |(ch, _)| all || selected.is_some_and(|n| n.contains(ch)))
+                    .map(|(ch, _)| (s.source_id.clone(), *ch))
+            })
             .filter(|key| {
                 !self.settings.skip_inactive
                     || !self
@@ -125,6 +211,15 @@ impl ChannelOneApp {
     }
 
     pub(super) fn apply_tour_page(&mut self, page: usize, ctx: &egui::Context) {
+        if self.settings.rotate_scope == "active" && self.tour_sources.is_empty() {
+            self.tour_sources = self.grid_sources();
+        }
+        if self.tour_playlist().is_empty() {
+            self.banner = "Choose at least one available camera for rotation.".into();
+            self.banner_is_error = true;
+            self.stop_tour();
+            return;
+        }
         self.tour_page = page % self.tour_total_pages();
         let size = self.layout.count();
         let items = page_items(
@@ -148,7 +243,19 @@ impl ChannelOneApp {
         let now = Instant::now();
         // Move a recent frame and GPU texture with an overlapping camera.
         let mut carry = HashMap::new();
+        let incoming: HashSet<_> = updates
+            .iter()
+            .filter_map(|(_, pair)| pair.clone())
+            .collect();
         for (idx, _) in &updates {
+            if self.tiles[*idx]
+                .assignment
+                .as_ref()
+                .is_some_and(|a| !incoming.contains(&(a.source_id.clone(), a.channel)))
+            {
+                self.park_camera(*idx);
+                continue;
+            }
             let t = &mut self.tiles[*idx];
             if let (Some(a), Some(at)) = (&t.assignment, t.last_frame_at) {
                 if at.elapsed().as_secs() < 5 && self.sessions.contains_key(&a.source_id) {
@@ -169,13 +276,7 @@ impl ChannelOneApp {
                 }
             });
             let tile = &mut self.tiles[idx];
-            if let Some(rec) = tile.recorder.take() {
-                rec.close();
-            }
-            tile.texture = None;
-            tile.last_frame = None;
-            tile.last_frame_at = None;
-            tile.frame_size = (0, 0);
+            tile.release_video(&mut self.finalizing);
             tile.assignment = None;
             if let Some((id, ch)) = pair {
                 let st = stream.unwrap();
@@ -193,22 +294,8 @@ impl ChannelOneApp {
                     tile.last_frame = frame;
                     tile.frame_size = size;
                     tile.last_frame_at = Some(at);
-                } else if let Some((pref, Some((at, frame)))) = self.warm.remove(&(id, ch)) {
-                    if st == pref && at.elapsed().as_secs() < 5 {
-                        let image = rotate_rgba(&frame, tile.rotation_deg);
-                        tile.frame_size = (image.width, image.height);
-                        tile.texture = Some(ctx.load_texture(
-                            format!("tile_{idx}"),
-                            ColorImage::from_rgba_unmultiplied(
-                                [image.width, image.height],
-                                &image.rgba,
-                            ),
-                            TextureOptions::LINEAR,
-                        ));
-                        tile.last_frame = Some(image);
-                        tile.last_frame_at = Some(at);
-                    }
                 }
+                self.restore_preview(idx, ctx);
             }
         }
         self.warm.clear();
@@ -229,6 +316,7 @@ impl ChannelOneApp {
 
     pub(super) fn stop_tour(&mut self) {
         self.tour_active = false;
+        self.tour_sources.clear();
         self.skipped.clear();
         self.main_failed.clear();
         self.warm.clear();
@@ -385,7 +473,7 @@ impl ChannelOneApp {
             return;
         }
         let elapsed = self.tour_last_tick.elapsed().as_secs_f32();
-        let dwell = self.settings.rotate_interval.clamp(3, 300) as f32;
+        let dwell = self.settings.rotate_interval.clamp(2, 600) as f32;
         if elapsed >= dwell {
             self.tour_page = (self.tour_page + 1) % self.tour_total_pages();
             self.set_page(self.next_tour_items(), ctx);
@@ -395,10 +483,12 @@ impl ChannelOneApp {
         {
             let mut ids = HashSet::new();
             for (idx, (id, ch)) in self.next_tour_items().into_iter().enumerate() {
-                if self
-                    .desired_channels_for_source(&id)
-                    .iter()
-                    .any(|(c, _)| *c == ch)
+                let saved = self.standby.remove(&(id.clone(), ch));
+                if saved.is_none()
+                    && self
+                        .desired_channels_for_source(&id)
+                        .iter()
+                        .any(|(c, _)| *c == ch)
                 {
                     continue;
                 }
@@ -408,7 +498,9 @@ impl ChannelOneApp {
                     self.settings.default_stream
                 };
                 ids.insert(id.clone());
-                self.warm.insert((id, ch), (stream, None));
+                // Keep the decoder through the page change even if standby would expire first.
+                let preview = saved.filter(|s| s.stream == stream).map(|s| s.preview);
+                self.warm.insert((id, ch), (stream, preview));
             }
             for sid in ids {
                 self.ensure_source_connected(&sid, ctx);

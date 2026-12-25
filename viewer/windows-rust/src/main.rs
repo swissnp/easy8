@@ -2,10 +2,12 @@
 
 mod app;
 mod decoder;
+mod demo;
 mod easylive;
 mod layouts;
-mod policy;
 mod p2pa;
+mod policy;
+mod recorder;
 mod sdk_lan;
 mod sdk_p2p;
 mod session;
@@ -15,11 +17,18 @@ mod vault;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    if !demo::enabled() {
+        decoder::preload_video();
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Channel One")
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([800.0, 520.0]),
+            .with_title(if demo::enabled() {
+                "Channel One · Rust preview · Simulated cameras"
+            } else {
+                "Channel One"
+            })
+            .with_inner_size([1280.0, 780.0])
+            .with_min_inner_size([860.0, 540.0]),
         ..Default::default()
     };
 

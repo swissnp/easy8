@@ -17,9 +17,11 @@ Both lists appear together in the sidebar. If you already have a saved V3 sessio
 
 After discovery, Channel One prepares the A recorder sessions while you choose a camera. This step requests no video. Opening a tile, resuming a saved grid or prefetching a rotation page starts the requested streams.
 
-Each A recorder learns its own camera startup timing during the current sign-in. Channel One starts at 150 ms between camera requests. A slow or failed group start increases that recorder’s interval to 300 ms. Three consecutive clean group starts restore 150 ms. Switching away and back keeps the timing. Signing in again resets it.
+Channel One remembers startup timing for each A recorder across launches. Channel One starts at 150 ms between camera requests. A slow or failed group start increases that recorder’s interval to 300 ms. Three consecutive clean group starts restore 150 ms. The viewer saves the number of clean starts still needed under a hashed recorder reference in `settings.json`.
 
-The first camera opens immediately on initial connection. The rest start in sequence once the first sends video or three seconds have passed. After leaving a recorder, Channel One waits 550 ms before opening a replacement A session so rapid selections cancel intermediate requests. With auto-reconnect enabled, Channel One retries silent cameras independently. If the A helper exits during direct-only playback and relay is off, the viewer can use your saved sign-in to restore the A grid. Automatic recovery attempts are limited to one per minute.
+The first camera opens immediately on initial connection. The rest start in sequence once the first sends video or three seconds have passed. When switching A recorders, a new session waits 550 ms after a healthy connection or 800 ms after a slow or unfinished start. This gives rapid selections time to cancel. Returning to a camera that is still streaming skips this wait. Within each recorder, the maximized camera opens first, followed by the other grid tiles, then background requests.
+
+**Auto-reconnect** retries an established camera after eight seconds without a decoded frame. It allows 30 seconds for a first decode on an established connection or after a retry. Other cameras stay connected. A static scene still counts as live when frames keep arriving. If the A helper exits during direct-only playback and relay is off, the viewer can use your saved sign-in to restore the A grid. Automatic recovery attempts are limited to one per minute.
 
 Choose the P2P(A) transport **before signing in**. The sidebar’s **Allow relay fallback** checkbox is off by default and remembers your choice across launches. It also controls V3 fallback.
 
@@ -44,25 +46,45 @@ Each camera keeps a compact channel and source label in the upper-left corner. O
 
 Choose **Auto quality** for automatic Mainstream and Substream switching. Maximizing a tile or enlarging it to the area of 640 × 360 logical pixels selects Mainstream. Shrinking below the area of 560 × 315 switches back to Substream. The gap keeps quality stable during small resizes. Select **Mainstream** or **Substream** to lock the grid, or click the quality button on one tile to override it until reassignment. Right-click the tile and choose **Auto quality** to switch it back. RTSP URLs keep their original stream.
 
-For a tour across recorders, open the interval menu next to **Rotate**, choose **All configured sources**, select the interval and click **Rotate**. To limit rotation to recorders already in the grid, choose **Active source(s) in grid**.
+For a tour across recorders, open the interval menu next to **Rotate**, choose **All configured sources**, select the interval and click **Rotate**. To limit rotation to recorders already in the grid, choose **Active source(s) in grid**. Use **Selected source** for one recorder or **Choose cameras** to select individual channels across recorders. Both viewers remember the selection. Select **Chosen cameras** to return to that playlist.
 
 **Always fill grid** continues from the beginning of the camera list when the last page is short. With six cameras and four tiles, the pages show 1–4, then 5, 6, 1, 2, then 3–6. With fewer cameras than tiles, cameras repeat.
 
-**Prefetch next page** starts receiving new cameras up to three seconds before an automatic switch, capped at half the rotation interval. This is on by default. It temporarily uses extra bandwidth and decoding capacity. Turn it off in the rotation menu if the recorder limits simultaneous streams. Stopping rotation releases the extra streams.
+**Prefetch next page** starts receiving new cameras up to three seconds before an automatic switch, capped at half the rotation interval. This is on by default. It temporarily uses extra bandwidth and decoding capacity. Turn it off in the rotation menu if the recorder limits simultaneous streams. Stopping rotation releases prefetch streams.
+
+**Keep recent cameras warm (12s)** keeps up to 16 recently replaced direct feeds active in memory. It is on by default. Use the interval menu next to **Rotate** to turn it off on either platform. This saves bandwidth and decoding work on limited connections. Standby never continues a tile recording. Only matching cameras and qualities with a recent frame can show an immediate preview. **Stop all** and signing out release the affected feeds.
 
 Direct V3 streams start decoding at the next keyframe supplied by the recorder. A slow connection or a recorder that delays the first frame can still leave a tile blank briefly.
 
 Enable **Skip inactive cameras in rotation** in the sidebar or interval menu. The setting persists across launches. Rotation tries unseen cameras and fills gaps from the next available channels. It allows 25 seconds for the initial connection and 5 seconds for decoded frames after connection or a quality switch. In Auto quality, a failing Mainstream gets a Substream trial. A failed source or inactive feed becomes eligible again after one minute. The filter uses decoded video, so a static scene or a recorder-generated “No signal” image still counts as live. Manual camera selection stays available.
 
+## Local recording
+
+Press **Record** to start or stop a local MP4. Recording follows the timing of incoming frames. Encoding and finalization run in the background. Switching a tile to another camera, removing it from the layout or disconnecting stops its recording. The viewer checks the saved video track’s frame count and decodes its first picture before confirming success. If the encoder falls behind, the viewer stops the recording and warns you about the shorter clip. Keep the app open until it finishes saving.
+
+The Mac viewer saves clips in `~/Movies/ChannelOne`. On Windows, look under `Videos\ChannelOne` in your user profile.
+
 ## Viewing on Windows
 
-Extract the [Windows x64 ZIP](windows-rust/ChannelOne-Windows-x64.zip) into a writable folder. Keep the bundled DLLs next to `channel-one.exe`. For H.264, HEVC, RTSP and MP4 recording, place `ffmpeg.exe` next to the viewer or install FFmpeg on the Windows PATH. FFmpeg is separate from this download.
+Extract the [Windows x64 ZIP](windows-rust/ChannelOne-Windows-x64.zip) into a writable folder. Keep the extracted folders and DLLs together and start `channel-one.exe`. Camera feeds use in-process H.264 and HEVC decoding with a bounded queue per camera. The bundled `libav` folder includes the FFmpeg 9.1 libraries, `ffmpeg.exe` for RTSP and recording, and `ffprobe.exe` to verify completed MP4s. No separate FFmpeg install or PATH change is needed.
 
-Open **+ EasyLive** and leave **Also sync Easy7 P2P(A)** checked for both recorder lists. Existing V3-only users can enter their account once more here to add A. **Keep me signed in on this PC** saves the V3 token in Windows Credential Manager. When A sync succeeds it also saves the original account name, region and password there. Uncheck it for a temporary sign-in. **Sign Out** removes the paired entry. On startup the app restores the V3 session and then starts the A helper. If the server expires V3, sign in again.
+With **Auto-reconnect** enabled, a P2P(A) camera that keeps receiving packets without producing its first picture gets a retry after 30 seconds. Other feeds on that recorder stay connected. Changing **Auto-reconnect** also updates open sessions.
+
+Open **+ EasyLive** and leave **Also sync Easy7 P2P(A)** checked for both recorder lists. Use **P2P(A) only…** to add A independently while V3 stays connected. The **Sync…** menu refreshes EasyLive devices and accepts an optional recorder serial. **Keep me signed in on this PC** saves the V3 token in Windows Credential Manager. When A sync succeeds it also saves the original account name, region and password there. Uncheck it for a temporary sign-in. **Sign Out** removes the paired entry. On startup the app restores the V3 session and then starts the A helper. If the server expires V3, sign in again.
 
 **Windows A support is experimental.** Keep the bundled `p2pa` folder next to the viewer. The Rust viewer verifies the Easy7 8.18.1 runtime, then runs a private helper with a clean factory profile. A playback is direct only on Windows. The cloud relay switch applies to V3. Windows live playback and Windows Credential Manager still need verification on a Windows PC.
 
-Keep `settings.json` when upgrading to preserve views, colors and saved session references. Use **Views** to manage layouts, **Rotation** for the three rotation options, and **Auto-Rotate** to start. Choose **All Sources** or **Selected Src** to set the scope.
+Keep `settings.json` when upgrading to preserve views, colors, recorder timing and saved session references. Use **Views** to manage layouts. Open the interval menu next to **Rotate** to choose active grid sources, all sources, the selected source or **Choose cameras**. Select cameras from different recorders there, then click **Rotate**. The Rust viewer remembers the selection using hashed source references.
+
+## Comparing the Rust and Mac interfaces
+
+The Apple Silicon development app [Channel One Rust Preview](windows-rust/Channel%20One%20Rust%20Preview.app) runs the same egui interface as the Windows build. It opens with two simulated recorders and moving test patterns. It keeps a separate profile under `~/Library/Application Support/ChannelOneRustPreview`. Use the existing Mac Channel One app for live P2P(A) playback. The Rust preview does not include a Mac A helper. The Windows build supports the same simulated grid with `channel-one.exe --demo`.
+
+On the build Mac, install FFmpeg with `brew install ffmpeg` for headers, libraries and recording tools. Use `FFMPEG_PREFIX` for another installation. From `viewer/windows-rust`, run `bash build-preview-mac.sh` to rebuild the preview. Run `../env/bin/python -B compare-ui.py` to rebuild and render both interfaces with the same synthetic grid. The script writes `target/ui-comparison/comparison.png` and individual images without opening saved camera sessions.
+
+For Windows packaging, install 7-Zip with `brew install sevenzip`. With LLVM-MinGW and the Windows Rust target available, `bash build.sh` verifies the pinned FFmpeg archive, builds the decoder bridge against its headers, checks the imported functions and includes the matching binaries and notices. To populate the offline cache, run `python3 package_ffmpeg.py /path/to/ffmpeg-9.1-full_build-shared.7z`. The extracted notices are in `libav/FFmpeg-LICENSE.txt` and `libav/FFmpeg-README.txt`.
+
+See the [playback review and test results](windows-rust/PLAYBACK-REVIEW.md) for benchmark conditions and remaining Windows validation.
 
 ## Mac features
 

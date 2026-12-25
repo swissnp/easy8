@@ -560,6 +560,160 @@ def test_native_helpers():
     print('Native helpers direct & p2p_direct --check ok')
 
 
+def wait_for_recording(condition):
+    from PySide6.QtTest import QTest
+
+    for _ in range(300):
+        if condition():
+            return
+        QTest.qWait(10)
+    raise AssertionError('Timed out waiting for the recording writer')
+
+
+def test_recording_integrity():
+    from unittest.mock import MagicMock, patch
+    import viewer as ui
+
+    app = QApplication.instance() or QApplication([])
+
+    def frame(width=128, height=96):
+        return av.VideoFrame(width, height, 'yuv420p')
+
+    def expect_failure(rec, message):
+        for _ in range(2):
+            try:
+                rec.close()
+            except Problem as exc:
+                assert message in str(exc), exc
+            else:
+                raise AssertionError('Invalid recording was reported as saved')
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(ui, 'SETTINGS_FILE', Path(tmp) / 'settings.json'):
+        folder = Path(tmp)
+        empty = TileRecorder(folder / 'empty.mp4')
+        expect_failure(empty, 'No video frames')
+        assert not empty.path.exists()
+        original = folder / 'existing.mp4'
+        original.write_bytes(b'previous clip')
+        collision = TileRecorder(original)
+        collision.write_frame(frame())
+        expect_failure(collision, 'File exists')
+        assert original.read_bytes() == b'previous clip'
+
+        # Timing comes from frame receipt, even when several writes queue up.
+        rec = TileRecorder(folder / 'timing.mp4')
+        with patch.object(ui.time, 'monotonic', side_effect=[10.0, 10.001, 10.125, 10.625]):
+            for width in [128, 128, 320, 128]:
+                rec.write_frame(frame(width))
+        with av.open(str(rec.close())) as saved:
+            decoded = list(saved.decode(video=0))
+        assert [f.time for f in decoded] == [0, 0.001, 0.125, 0.625]
+        assert all(f.width == 128 and f.height == 96 for f in decoded)
+
+        # Bound retained decoded frames even if the filesystem stops accepting writes.
+        blocked, release = threading.Event(), threading.Event()
+        encode = TileRecorder._encode
+
+        def slow_encode(*args):
+            blocked.set()
+            assert release.wait(5)
+            encode(*args)
+
+        with patch.object(TileRecorder, '_encode', slow_encode):
+            rec = TileRecorder(folder / 'slow.mp4')
+            rec.write_frame(frame())
+            assert blocked.wait(2)
+            for _ in range(100):
+                rec.write_frame(frame())
+            assert len(rec._pending) == rec.MAX_PENDING
+            release.set()
+            expect_failure(rec, 'Encoding fell behind')
+        with av.open(str(rec.path)) as saved:
+            assert len(list(saved.decode(video=0))) == rec.MAX_PENDING + 1
+
+        for stage in ('encode', 'mux', 'flush', 'close'):
+            container = MagicMock()
+            container.__enter__.return_value = container
+            stream = container.add_stream.return_value
+            failure = OSError(f'{stage}: disk full')
+            stream.encode.side_effect = [[object()], []]
+            if stage == 'encode':
+                stream.encode.side_effect = failure
+            elif stage == 'mux':
+                container.mux.side_effect = failure
+            elif stage == 'flush':
+                stream.encode.side_effect = [[], failure]
+            else:
+                container.__exit__.side_effect = failure
+            with patch.object(ui.av, 'open', return_value=container):
+                rec = TileRecorder(folder / f'{stage}.mp4')
+                rec.write_frame(frame())
+                expect_failure(rec, str(failure))
+                assert not rec.path.exists() and container.__exit__.called
+
+        w = Window()
+        w.timer.stop()  # Drive painting explicitly in the playback assertions.
+        w.show()
+        app.processEvents()
+        src = SourceSpec('mock', 'Camera', 'lan', host='test.invalid', channels=[(1, 'A'), (2, 'B')])
+        w.add_source(src)
+        tile = w.tiles[0]
+        tile.assign(src, 1, 1)
+        results = []
+        tile.recording_result.connect(lambda path, error: results.append((path, error, threading.current_thread())))
+        # A disk failure while decoding must clear REC without losing playback.
+        tile.toggle_recording(original)
+        enc = av.CodecContext.create('mjpeg', 'w')
+        enc.width, enc.height = 128, 96
+        enc.time_base = Fraction(1, 25)
+        enc.pix_fmt = 'yuvj420p'
+        pkt = bytes(enc.encode(frame().reformat(format=enc.pix_fmt))[0])
+        for _ in range(3):
+            tile.push_packet(41, pkt)
+        wait_for_recording(lambda: len(results) == 1)
+        assert results[0][1] and results[0][2] is threading.main_thread()
+        assert not tile._recording and tile.rec_badge.isHidden() and tile.rec_btn.text() == 'Rec'
+        assert 'Recording failed' in w.recording_error.text() and 'saved' not in w.hint.text()
+        assert tile.paint_pending()
+        tile.push_packet(41, pkt)
+        assert tile.paint_pending()
+
+        # Reassignment and terminal disconnect are implicit stops. The old
+        # completion must never detach a new writer from the same tile.
+        tile.toggle_recording(folder)
+        tile.assign(src, 2, 1)
+        started, path = tile.toggle_recording(folder)
+        assert started
+        wait_for_recording(lambda: len(results) == 2)
+        assert 'No video frames' in results[1][1] and tile._recording
+        tile.push_packet(41, pkt)
+        w.sessions['mock'] = session = object()
+        w._on_source_done('mock', session, 'Disconnected')
+        wait_for_recording(lambda: len(results) == 3)
+        assert results[2][:2] == (path, '') and 'Recording saved' in w.hint.text()
+        assert path.is_file() and not tile._recording
+        assert w.recording_error.isVisible() and 'No video frames' in w.recording_error.text()
+        w.recording_error.linkActivated.emit('dismiss')
+        assert w.recording_error.isHidden()
+
+        # Quitting must wait for a blocked finalization without freezing Qt.
+        blocked, release = threading.Event(), threading.Event()
+        def delayed_encode(*args):
+            encode(*args)
+            blocked.set()
+            assert release.wait(5)
+
+        with patch.object(TileRecorder, '_encode', delayed_encode):
+            _, path = tile.toggle_recording(folder)
+            tile.push_packet(41, pkt)
+            assert not w.close()
+            assert blocked.wait(2) and w.isVisible()
+            release.set()
+            wait_for_recording(lambda: not w.isVisible())
+        assert results[3][:2] == (path, '') and path.is_file()
+    print('MP4 timing, failed writes/finalization, automatic stops and nonblocking quit ok')
+
+
 def test_decoders_recording_and_multisource_grid_ui():
     import viewer as viewer_mod
 
@@ -736,7 +890,10 @@ def test_decoders_recording_and_multisource_grid_ui():
                     snap = tile.save_snapshot(directory=tmp_dir)
                     assert snap is not None and snap.exists() and snap.stat().st_size > 100
                     stopped_flag, rec_out = tile.toggle_recording(directory=tmp_dir)
+                    wait_for_recording(lambda: not tile._recordings)
                     assert not stopped_flag and rec_out is not None and rec_out.exists() and rec_out.stat().st_size > 200
+                    with av.open(str(rec_out)) as saved:
+                        assert list(saved.decode(video=0))
                 print(codec, 'ok')
 
             # Test EasyLiveDialog sign-in and sign-out UI flow against local mock cloud
@@ -984,7 +1141,7 @@ def test_skip_inactive_cameras():
                 frame(i)
             w._rotation_tick()
             assert visible()[2] == ('office', 5)  # Previously live camera stalled
-            assert w._desired_channels_by_source() == {'home': [(1, 1)], 'office': [(1, 1), (3, 1), (5, 1)]}
+            assert w._desired_channels_by_source() == {'home': [(1, 1)], 'office': [(3, 1), (5, 1), (1, 1)]}
             w.stream_box.setCurrentIndex(w.stream_box.findData(0))
             assert ('home', 3) in w._rotation_pool()  # Substream failure does not hide Main
             w.stream_box.setCurrentIndex(w.stream_box.findData(1))
@@ -1147,7 +1304,7 @@ def test_views_rotation_and_prefetch():
         key = next(k for k in w._prefetch if k[1] == 2)
         preview = ui.QImage(20, 20, ui.QImage.Format_RGB32)
         preview.fill(ui.Qt.green)
-        w._previews[key] = preview
+        w._previews[key] = (ui.time.monotonic(), preview)
         decoder = w._prefetch[key]
         overlap = w.tiles[0].decoder
         with patch.object(overlap, 'decode', return_value=[preview]):
@@ -1197,6 +1354,112 @@ def test_views_rotation_and_prefetch():
         assert not w.saved_views
         w.close()
     print('Drag assignments, named views, resume, colors, wrapped pages and prefetch handoff ok')
+
+
+def test_rotation_playlists():
+    from unittest.mock import patch
+    import viewer as ui
+
+    def fake_start(w, sid, channels):
+        session = Session(lambda _: None, None)
+        session._streams_ready()
+        session.set_channels(channels)
+        w.sessions[sid] = session
+
+    def visible(w):
+        return [(a.source_id, a.channel) if (a := t.assignment) else None for t in w.tiles[:w.grid_size]]
+
+    def choose(dialog):
+        first, second = [dialog.tree.topLevelItem(i) for i in range(2)]
+        first.setCheckState(0, ui.Qt.Checked)
+        first.child(1).setCheckState(0, ui.Qt.Unchecked)
+        assert first.checkState(0) == ui.Qt.PartiallyChecked
+        second.setCheckState(0, ui.Qt.Checked)
+        second.setCheckState(0, ui.Qt.Unchecked)
+        second.child(1).setCheckState(0, ui.Qt.Checked)
+        assert dialog.count.text() == '3 selected'
+        return ui.QDialog.Accepted
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as tmp, patch.object(ui, 'SETTINGS_FILE', Path(tmp) / 'tour.json'), \
+            patch.object(Window, '_start_source_session', fake_start):
+        home, office = 'cloud-private-serial-A', 'cloud-private-serial-B'
+        sources = [SourceSpec(sid, name, 'easylive', channels=[(ch, f'Front {ch}') for ch in (1, 3, 7)])
+                   for sid, name in [(home, 'Home'), (office, 'Office')]]
+        w = Window()
+        w.show()
+        app.processEvents()
+        for src in sources:
+            w.add_source(src)
+        w.set_grid_size(2)
+        w.fill_grid_from_source(office)
+        w._rotate_scope_actions['custom'].trigger()
+        w.rotate_btn.click()
+        assert not w.auto_rotate and not w.sessions and 'Choose at least' in w.hint.text()
+        with patch.object(ui.RotationCameraDialog, 'exec', choose):
+            w._choose_cameras_act.trigger()
+        expected = [(home, 1), (home, 7), (office, 3)]
+        assert w._rotation_pool() == expected and '(3)' in w._choose_cameras_act.text()
+        w.rotate_btn.click()
+        assert w.auto_rotate and visible(w) == expected[:2]
+        w._prepare_next_page()
+        assert [(sid, ch) for sid, ch, _ in w._prefetch] == [(office, 3)]
+        assert w.rotate_step() and visible(w) == [(office, 3), None]
+        w.step_page(-1)
+        assert visible(w) == expected[:2]
+        w.set_rotate_fill_grid(True)
+        w.step_page(1)
+        assert visible(w) == [(office, 3), (home, 1)]
+        w.set_grid_size(4)
+        assert visible(w) == expected + [expected[0]]
+        w.set_skip_inactive(True)
+        w._skip_until[(home, 7, 1)] = ui.time.monotonic() + 10
+        assert w._rotation_pool() == [(home, 1), (office, 3)]
+        w.set_skip_inactive(False)
+        w.set_rotate_fill_grid(False)
+        assert visible(w) == expected + [None]
+        w.set_rotate_scope('all')
+        assert visible(w) == [(home, 1), (home, 3), (home, 7), (office, 1)]
+        w.set_rotate_scope('custom')
+        assert visible(w) == expected + [None]
+        w.stop_all()
+        w.close()
+        data = json.loads(ui.SETTINGS_FILE.read_text())
+        assert data['tour_cameras'] == {ui.source_key(home): [1, 7], ui.source_key(office): [3]}
+        assert all(value not in ui.SETTINGS_FILE.read_text() for value in [home, office, 'Front 7'])
+
+        # Restore before cloud sync. Missing sources must not widen the selection.
+        w = Window()
+        assert w.rotate_scope == 'custom' and not w._rotation_pool()
+        w.add_source(sources[0])
+        assert w._rotation_pool() == expected[:2]
+        with patch.object(ui.RotationCameraDialog, 'exec', return_value=ui.QDialog.Accepted):
+            w._choose_cameras_act.trigger()
+        w.add_source(sources[1])
+        assert w._rotation_pool() == expected
+        w.rotate_btn.click()
+        assert visible(w) == expected + [None]
+        w.tree.setCurrentItem(w.tree.topLevelItem(0))
+        w._rotate_scope_actions['selected'].trigger()
+        assert visible(w) == [(home, 1), (home, 3), (home, 7), None]
+        w.tree.setCurrentItem(w.tree.topLevelItem(1))
+        assert visible(w) == [(office, 1), (office, 3), (office, 7), None]
+        w._rebuild_tree()
+        assert w.auto_rotate and w._selected_tree_target() == (office, 0)
+        w.stop_all()
+        w.close()
+        w = Window()
+        w.add_source(sources[0])
+        w.show()
+        app.processEvents()
+        assert w.rotate_scope == 'selected' and not w._rotation_pool()
+        w.add_source(sources[1])
+        assert w._selected_tree_target() == (office, 0)
+        assert w._rotation_pool() == [(office, 1), (office, 3), (office, 7)]
+        w.set_rotate_scope('custom')
+        assert w._rotation_pool() == expected
+        w.close()
+    print('Selected source and saved mixed-source rotation, prefetch, paging and delayed sync ok')
 
 
 def test_paired_sign_in():
@@ -1486,8 +1749,17 @@ def test_p2pa():
         callbacks[3](b'recovered')
         assert frames == [(10, b'live'), (1, b'recovered')]
         assert [call.args[0] for call in feed.stop.call_args_list] == [1, 3]
-        paced.stop.set()
+        paced.restart_channel((10, 1))
         yield 9
+        assert [call.args[0] for call in feed.stop.call_args_list] == [1, 3, 2]
+        assert list(paced._a_slots) == [(1, 1)]
+        yield 9.5
+        assert opened[-1] == (9.5, 10)
+        callbacks[1](b'stale')
+        callbacks[4](b'restarted')
+        assert frames[-2:] == [(1, b'recovered'), (10, b'restarted')]
+        paced.stop.set()
+        yield 10
     steps = advances()
     def advance(_):
         clock.monotonic.return_value = next(steps)
@@ -1619,6 +1891,10 @@ def test_p2pa():
         assert old.stop.is_set() and sid not in w.sessions
         w._on_source_done(sid, old, 'Stopped')
         assert w.live_active and 'direct-only' in w.source_status[sid]
+        devices[0].pacing.observe(False)
+        devices[0].pacing.observe(True)
+        w._maintain_playback()
+        assert list(json.loads(ui.SETTINGS_FILE.read_text())['recorder_pacing'].values()) == [2]
         w._set_source_color(sid, '#11cc22')
         w._save_settings()
         saved = ui.SETTINGS_FILE.read_text()
@@ -1626,6 +1902,7 @@ def test_p2pa():
         w.close()
         assert client.closed.is_set()
         w = Window()
+        devices[0].pacing.restore(0)
         client = p2pa.Client()
         client.recorders = devices
         assert client.direct_only and not client.can_play(False)
@@ -1664,6 +1941,7 @@ def test_p2pa():
             client.stop(slot)
             assert not client._receiving
         w._on_a_signed_in(client, '')
+        assert devices[0].pacing.remaining == 2
         assert w.tiles[0].assignment.channel == 10 and w.source_color(sid) == '#11cc22'
         assert not w.relay_check.isChecked() and (sid, 10) in w._rotation_pool()
         w.connect_all()
@@ -1699,7 +1977,84 @@ def test_p2pa():
     print('P2P(A) discovery, direct-only runtime, relay policy, switching, layout restore and sign-out ok')
 
 
+def test_playback_maintenance():
+    from unittest.mock import patch
+    import viewer as ui
+
+    app = QApplication.instance() or QApplication([])
+    starts = []
+    def start(w, sid, channels):
+        starts.append(sid)
+        s = w.sessions[sid] = Session(lambda _: None, None)
+        s._streams_ready()
+        s._ready_for_streams = True
+        s.set_channels(channels)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(ui, 'SETTINGS_FILE', Path(tmp)/'test.json'), \
+            patch.object(Window, '_start_source_session', start):
+        w = Window()
+        w.set_grid_size(4)
+        w.stream_box.setCurrentIndex(w.stream_box.findData(1))
+        images = {}
+        for sid, color in [('home', ui.Qt.red), ('office', ui.Qt.green)]:
+            w.add_source(SourceSpec(sid, sid, 'lan', channels=[(n, str(n)) for n in range(1,5)]))
+            images[sid] = ui.QImage(2, 2, ui.QImage.Format_RGB32)
+            images[sid].fill(color)
+        for i in range(102):
+            sid = ('home', 'office')[i % 2]
+            w.fill_grid_from_source(sid, auto_connect=True)
+            for t in w.tiles[:4]:
+                if i >= 2:
+                    assert t.last_image is images[sid]
+                t._frame_times.append(ui.time.monotonic())
+                t.last_image = images[sid]
+            assert len(w._standby) == (4 if i else 0)
+        assert starts == ['home', 'office']
+        s = w.sessions[sid]
+        w.toggle_maximize(3)
+        assert s._desired_channels[0] == (4, 1)
+        w.toggle_maximize(3)
+        w._prefetch[(sid, 7, 1)] = ui.Decoder()
+        w.reconcile_sessions()
+        assert s._desired_channels[-1] == (7, 1)
+        w._drop_prefetch()
+        commands = []
+        s._send_helper = commands.append
+        w.tiles[1]._frame_times[-1] -= 9
+        w.reconnect_check.setChecked(False)
+        w._maintain_playback()
+        assert w.tiles[1].last_image
+        w.reconnect_check.setChecked(True)
+        w._maintain_playback()
+        w._maintain_playback()
+        s._restart_helper_channels()
+        assert commands == ['CLOSE 2 1', 'OPEN 2 1']
+        assert w.tiles[1].last_image is None and w.tiles[2].last_image is images[sid]
+        w.auto_rotate = True
+        with patch.object(w, '_next_page', return_value=(0, [('home', 1)])):
+            w._prepare_next_page()
+        assert ('home', 1) not in w._standby and ('home', 1, 1) in w._prefetch
+        w.auto_rotate = False
+        w._drop_prefetch()
+        for saved in w._standby.values():
+            saved.expires = 0
+        w._maintain_playback()
+        assert not w._standby and list(w.sessions) == [sid]
+        w.fill_grid_from_source('home')
+        assert w._standby
+        w.standby_action.setChecked(False)
+        assert not w._standby and list(w.sessions) == ['home']
+        w.stop_all()
+        assert not w.sessions and not w._standby
+        w.close()
+        w = Window()
+        assert not w.standby_action.isChecked()
+        w.close()
+    print('100 warm switches, expiry, visible priority and targeted freeze recovery ok')
+
+
 if __name__ == '__main__':
+    test_playback_maintenance()
     test_p2pa()
     test_paired_sign_in()
     test_policy_matrix()
@@ -1707,9 +2062,11 @@ if __name__ == '__main__':
     test_mock_cloud_login_relay_and_logout()
     test_easylive_session_multichannel_direct_and_optin_relay()
     test_native_helpers()
+    test_recording_integrity()
     test_decoders_recording_and_multisource_grid_ui()
     test_saved_sessions_and_grid()
     test_skip_inactive_cameras()
     test_auto_stream_quality()
     test_views_rotation_and_prefetch()
+    test_rotation_playlists()
     print('ALL TESTS PASSED')

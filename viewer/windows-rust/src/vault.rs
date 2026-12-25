@@ -32,7 +32,13 @@ mod native {
             .collect()
     }
     pub fn save(id: &str, acct: &CloudAccount, login: Option<&Login>) -> bool {
-        let Ok(mut bytes) = encode(acct, login) else {
+        write(id, encode(acct, login))
+    }
+    pub fn save_a(id: &str, login: &Login) -> bool {
+        write(id, serde_json::to_vec(login))
+    }
+    fn write(id: &str, encoded: serde_json::Result<Vec<u8>>) -> bool {
+        let Ok(mut bytes) = encoded else {
             return false;
         };
         let mut target = name(id);
@@ -52,6 +58,12 @@ mod native {
         result
     }
     pub fn load(id: &str) -> Option<Saved> {
+        read(id)
+    }
+    pub fn load_a(id: &str) -> Option<Login> {
+        read(id)
+    }
+    fn read<T: serde::de::DeserializeOwned>(id: &str) -> Option<T> {
         let mut cred = std::ptr::null_mut();
         // CredReadW owns the returned buffers until CredFree.
         unsafe {
@@ -83,6 +95,14 @@ pub fn save(_: &str, _: &CloudAccount, _: Option<&Login>) -> bool {
 }
 #[cfg(not(windows))]
 pub fn load(_: &str) -> Option<Saved> {
+    None
+}
+#[cfg(not(windows))]
+pub fn save_a(_: &str, _: &Login) -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn load_a(_: &str) -> Option<Login> {
     None
 }
 #[cfg(not(windows))]

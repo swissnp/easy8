@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 import hashlib
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -57,6 +59,9 @@ RECORDING_DIR = Path.home() / 'Movies' / 'ChannelOne'
 ROTATE_CONNECT_GRACE = 25.0  # Allow the initial P2P negotiation and relay decision.
 ROTATE_FRAME_GRACE = 5.0
 ROTATE_RETRY = 60.0
+STANDBY_SECONDS = 12
+STANDBY_LIMIT = 16
+FREEZE_SECONDS = 8
 AUTO_STREAM = -1  # UI only. The receiver always gets 0 (main) or 1 (sub).
 MAIN_AREA = 640 * 360
 SUB_AREA = 560 * 315
@@ -64,6 +69,17 @@ SOURCE_COLORS = {
     'Mint': '#65dfb4', 'Blue': '#65b5ff', 'Amber': '#ffbd57', 'Lilac': '#bd9bff',
     'Coral': '#ff8276', 'Cyan': '#45d7e8', 'Pink': '#f694ce', 'Lime': '#b5de60',
 }
+ROTATION_SCOPES = {
+    'active': 'Active sources in grid',
+    'all': 'All configured sources',
+    'selected': 'Selected source',
+    'custom': 'Chosen cameras',
+}
+
+
+def source_key(sid: str) -> str:
+    # Cloud source IDs contain recorder serials. Store only an opaque lookup key.
+    return hashlib.sha256(sid.encode()).hexdigest()
 
 
 def color_icon(hex_color: str) -> QIcon:
@@ -118,66 +134,118 @@ QSplitter::handle{background:#1a232d;width:4px}
 '''
 
 
-class TileRecorder:
-    """Lossless-feeling local MP4 recorder using PyAV (H.264 ultrafast, QuickTime-compatible)."""
+class TileRecorder(QObject):
+    """Keep disk I/O and encoding off the playback and GUI threads."""
+
+    finished = Signal(object)
+    MAX_PENDING = 16
 
     def __init__(self, path: Path):
+        super().__init__()
         self.path = path
-        self._lock = threading.Lock()
-        self._container = None
-        self._stream = None
-        self._start_t = 0.0
-        self._last_pts = -1
-        self._closed = False
         self.frames_written = 0
+        self.error = ''
+        self._pending = deque()
+        self._condition = threading.Condition()
+        self._stopping = False
+        self._worker = threading.Thread(target=self._run, name='MP4 writer', daemon=True)
+        self._worker.start()
 
-    def write_frame(self, video_frame: av.VideoFrame) -> None:
-        with self._lock:
-            if self._closed:
+    def write_frame(self, frame: av.VideoFrame) -> None:
+        with self._condition:
+            if self._stopping:
                 return
-            w = video_frame.width & ~1
-            h = video_frame.height & ~1
-            if w < 16 or h < 16:
-                return
-            if self._container is None:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                self._container = av.open(str(self.path), mode='w')
-                self._stream = self._container.add_stream('libx264', rate=25)
-                self._stream.width = w
-                self._stream.height = h
-                self._stream.pix_fmt = 'yuv420p'
-                self._stream.time_base = Fraction(1, 1000)
-                self._stream.options = {'preset': 'ultrafast', 'crf': '23'}
-                self._start_t = time.monotonic()
-            yuv = video_frame.reformat(width=self._stream.width, height=self._stream.height, format='yuv420p')
-            pts = int((time.monotonic() - self._start_t) * 1000)
-            if pts <= self._last_pts:
-                pts = self._last_pts + 1
-            self._last_pts = pts
-            yuv.pts = pts
-            yuv.time_base = Fraction(1, 1000)
-            for pkt in self._stream.encode(yuv):
-                self._container.mux(pkt)
-            self.frames_written += 1
+            if len(self._pending) >= self.MAX_PENDING:
+                self.error = 'Encoding fell behind playback. Only the first part of the clip is available.'
+                self._stopping = True
+            else:
+                # Timestamp on receipt. Encoder backlog must not change playback speed.
+                self._pending.append((time.monotonic(), frame))
+            self._condition.notify()
+
+    def finish(self) -> None:
+        with self._condition:
+            self._stopping = True
+            self._condition.notify()
 
     def close(self) -> Path:
-        with self._lock:
-            if self._closed:
-                return self.path
-            self._closed = True
-            if self._container is not None and self._stream is not None:
+        """Synchronous result for non-GUI callers. Tiles use finish() and the signal."""
+        self.finish()
+        self._worker.join()
+        if self.error:
+            raise Problem(self.error)
+        return self.path
+
+    def _frames(self):
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._pending or self._stopping)
+                if not self._pending:
+                    return
+                item = self._pending.popleft()
+            yield item
+
+    def _encode(self, container, frames, first) -> None:
+        start, frame = first
+        width, height = frame.width & ~1, frame.height & ~1
+        if width < 16 or height < 16:
+            raise Problem('Invalid video frame size.')
+        stream = container.add_stream('libx264', rate=25)
+        codec = stream.codec_context
+        codec.width, codec.height = width, height
+        codec.pix_fmt = 'yuv420p'
+        codec.thread_count = 2
+        clock = Fraction(1, 1000)
+        stream.time_base = codec.time_base = clock
+        codec.options = {'preset': 'ultrafast', 'crf': '23'}
+        last_pts = -1
+        item = first
+        while item is not None:
+            received, frame = item
+            yuv = frame.reformat(width=width, height=height, format='yuv420p')
+            last_pts = max(last_pts + 1, round((received - start) * 1000))
+            yuv.pts, yuv.time_base = last_pts, clock
+            for packet in stream.encode(yuv):
+                container.mux(packet)
+            self.frames_written += 1
+            item = next(frames, None)
+        for packet in stream.encode(None):
+            container.mux(packet)
+
+    def _run(self) -> None:
+        created = None
+        try:
+            frames = self._frames()
+            first = next(frames, None)
+            if first is None:
+                raise Problem('No video frames received.')
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Exclusive creation guarantees a collision cannot truncate an older clip.
+            with self.path.open('xb') as output:
+                created = os.fstat(output.fileno())
+                with av.open(output, mode='w', format='mp4') as container:
+                    self._encode(container, frames, first)
+            if not os.path.samestat(created, self.path.lstat()):
+                raise Problem('The recording file was replaced while writing.')
+            with av.open(str(self.path), mode='r') as saved:
+                if (not saved.streams.video or saved.streams.video[0].frames != self.frames_written
+                        or next(saved.decode(video=0), None) is None):
+                    raise Problem('The finalized MP4 is missing video frames.')
+        except Exception as exc:
+            self.error = str(exc) or type(exc).__name__
+            if created is not None:
                 try:
-                    for pkt in self._stream.encode(None):
-                        self._container.mux(pkt)
-                except Exception:
+                    if os.path.samestat(created, self.path.lstat()):
+                        self.path.unlink()
+                except FileNotFoundError:
                     pass
-                try:
-                    self._container.close()
-                except Exception:
-                    pass
-            self._container = None
-            self._stream = None
-            return self.path
+                except OSError:
+                    self.error += ' Could not remove the incomplete file.'
+        finally:
+            with self._condition:
+                self._stopping = True
+                self._pending.clear()
+            self.finished.emit(self)
 
 
 class Decoder:
@@ -244,12 +312,9 @@ class Decoder:
                         raise Problem('Unexpected frame size.')
                     self.width = frame.width
                     self.height = frame.height
-                    if self._recorder is not None:
-                        try:
-                            self._recorder.write_frame(frame)
-                        except Exception:
-                            pass
                     rgb = frame.reformat(format='rgb24')
+                    if self._recorder is not None:
+                        self._recorder.write_frame(frame)
                     plane = rgb.planes[0]
                     self.last = time.monotonic()
                     out.append(
@@ -263,6 +328,14 @@ class Decoder:
                 self.last = time.monotonic()
         for img in out:
             yield img
+
+
+@dataclass
+class Standby:
+    stream: int
+    decoder: Decoder
+    expires: float
+    preview: tuple[float, QImage]
 
 
 @dataclass
@@ -467,6 +540,59 @@ class CustomGridDialog(QDialog):
     def _apply(self) -> None:
         self.layout_spec = make_rect_layout(self.cols_spin.value(), self.rows_spin.value())
         self.accept()
+
+
+class RotationCameraDialog(QDialog):
+    """Edit the rotation playlist without changing the grid until Apply."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setWindowTitle('Choose cameras for rotation')
+        self.resize(420, 480)
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel('Check a source to select all its cameras.'))
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        root.addWidget(self.tree)
+        for sid, src in window.sources.items():
+            key = source_key(sid)
+            chosen = set(window.tour_cameras.get(key, ()))
+            group = QTreeWidgetItem(self.tree, [src.name])
+            group.setIcon(0, color_icon(window.source_color(sid)))
+            group.setData(0, Qt.UserRole, key)
+            group.setFlags(group.flags() | Qt.ItemIsAutoTristate | Qt.ItemIsUserCheckable)
+            for ch, name in src.channels:
+                item = QTreeWidgetItem(group, [f'Ch {ch:02d}  {name}'])
+                item.setData(0, Qt.UserRole, ch)
+                item.setCheckState(0, Qt.Checked if ch in chosen else Qt.Unchecked)
+            group.setExpanded(bool(chosen) or len(window.sources) <= 3)
+        buttons = QHBoxLayout()
+        self.count = QLabel()
+        buttons.addWidget(self.count)
+        buttons.addStretch()
+        for title, callback in [('Cancel', self.reject), ('Apply', self.accept)]:
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            if title == 'Apply':
+                button.setObjectName('go')
+                button.setDefault(True)
+            buttons.addWidget(button)
+        root.addLayout(buttons)
+        self.tree.itemChanged.connect(self._update_count)
+        self._update_count()
+
+    def selection(self) -> dict[str, list[int]]:
+        result = {}
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            result[group.data(0, Qt.UserRole)] = [
+                child.data(0, Qt.UserRole) for j in range(group.childCount())
+                if (child := group.child(j)).checkState(0) == Qt.Checked
+            ]
+        return result
+
+    def _update_count(self):
+        self.count.setText(f'{sum(map(len, self.selection().values()))} selected')
 
 
 class SourceSignals(QObject):
@@ -1081,6 +1207,7 @@ class VideoTile(QFrame):
     clear_requested = Signal(int)
     snapshot_requested = Signal(int)
     record_toggled = Signal(int)
+    recording_result = Signal(object, str)
 
     def __init__(self, index: int, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1093,7 +1220,8 @@ class VideoTile(QFrame):
         self.last_image: QImage | None = None
         self._frame_times: list[float] = []
         self.stream_started_at = time.monotonic()
-        self._recording = False
+        self._recording: TileRecorder | None = None
+        self._recordings: set[TileRecorder] = set()
         self._selected = False
         self._has_stream_choice = False
         self.auto_stream = False
@@ -1370,16 +1498,17 @@ class VideoTile(QFrame):
 
     def toggle_recording(self, directory: Path = RECORDING_DIR) -> tuple[bool, Path | None]:
         if self._recording:
-            path = self.stop_recording()
-            return False, path
+            return False, self.stop_recording()
         if self.assignment is None:
             return False, None
-        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         safe_src = ''.join(c if c.isalnum() or c in '-_' else '_' for c in self.source_label)[:24] or 'source'
         path = directory / f'{safe_src}_ch{self.assignment.channel:02d}_{ts}.mp4'
         rec = TileRecorder(path)
+        rec.finished.connect(self._recording_finished, Qt.QueuedConnection)
+        self._recordings.add(rec)
         self.decoder.set_recorder(rec)
-        self._recording = True
+        self._recording = rec
         self._position_badges()
         self.rec_badge.show()
         self.rec_btn.setObjectName('miniRec')
@@ -1388,17 +1517,25 @@ class VideoTile(QFrame):
         return True, path
 
     def stop_recording(self) -> Path | None:
+        rec = self._recording
+        if rec is None:
+            return None
+        self.decoder.set_recorder(None)
+        self._recording = None
         self.rec_badge.hide()
-        if self._recording:
-            self._recording = False
-            self._position_badges()
+        self._position_badges()
         self.rec_btn.setObjectName('mini')
         self.rec_btn.setText('Rec')
         self.rec_btn.style().polish(self.rec_btn)
-        prev = self.decoder.set_recorder(None)
-        if prev is not None:
-            return prev.close()
-        return None
+        rec.finish()
+        return rec.path
+
+    def _recording_finished(self, rec: TileRecorder) -> None:
+        # A slow close from a previous assignment must never stop its replacement.
+        if self._recording is rec:
+            self.stop_recording()
+        self._recordings.discard(rec)
+        self.recording_result.emit(rec.path, rec.error)
 
     def dragEnterEvent(self, event):
         source = event.source()
@@ -1520,10 +1657,14 @@ class Window(QWidget):
         self._last_fill_source_id: str | None = None
         self.auto_rotate: bool = False
         self.rotate_interval_sec: int = 15
-        self.rotate_scope: str = 'active'  # 'active' | 'all'
+        self.rotate_scope = 'active'
+        self.tour_cameras: dict[str, list[int]] = {}
+        self._rotate_selected_key = ''
         self.rotate_pause_maximized: bool = True
         self.rotate_offset: int = 0
         self.source_colors: dict[str, str] = {}
+        self._pacing: dict[str, int] = {}
+        self._standby: dict[tuple[str, int], Standby] = {}
         self.rotate_fill_grid = False
         self._rotation_tail: tuple[str, int] | None = None
         self.skip_inactive = False
@@ -1534,7 +1675,7 @@ class Window(QWidget):
         self._pending_slots = {}
         self._last_grid = {}
         self._prefetch: dict[tuple[str, int, int], Decoder] = {}
-        self._previews: dict[tuple[str, int, int], QImage] = {}
+        self._previews: dict[tuple[str, int, int], tuple[float, QImage]] = {}
 
         self.signals = SourceSignals(self)
         self.signals.status.connect(self._on_source_status)
@@ -1559,6 +1700,7 @@ class Window(QWidget):
         self.timer.timeout.connect(self.paintVideo)
         self.timer.start(33)
         self.route_timer = QTimer(self)
+        self.route_timer.timeout.connect(self._maintain_playback)
         self.route_timer.timeout.connect(self._refresh_a_routes)
         self.route_timer.start(500)
 
@@ -1680,19 +1822,24 @@ class Window(QWidget):
             act.triggered.connect(lambda _=False, s=sec: self.set_rotate_interval(s))
             self._rotate_interval_actions[sec] = act
         rot_menu.addSeparator()
-        self._rotate_scope_active_act = rot_menu.addAction('Scope: Active source(s) in grid')
-        self._rotate_scope_active_act.setCheckable(True)
-        self._rotate_scope_active_act.setChecked(True)
-        self._rotate_scope_active_act.triggered.connect(lambda: self.set_rotate_scope('active'))
-        self._rotate_scope_all_act = rot_menu.addAction('Scope: All configured sources')
-        self._rotate_scope_all_act.setCheckable(True)
-        self._rotate_scope_all_act.setChecked(False)
-        self._rotate_scope_all_act.triggered.connect(lambda: self.set_rotate_scope('all'))
+        self._rotate_scope_actions = {}
+        for key, title in ROTATION_SCOPES.items():
+            action = rot_menu.addAction(f'Scope: {title}')
+            action.setCheckable(True)
+            action.setChecked(self.rotate_scope == key)
+            action.triggered.connect(lambda _=False, k=key: self.set_rotate_scope(k))
+            self._rotate_scope_actions[key] = action
+        self._choose_cameras_act = rot_menu.addAction('Choose cameras (0)…')
+        self._choose_cameras_act.triggered.connect(self._choose_rotation_cameras)
         rot_menu.addSeparator()
         self.prefetch_action = rot_menu.addAction('Prefetch next page')
         self.prefetch_action.setCheckable(True)
         self.prefetch_action.setChecked(True)
         self.prefetch_action.toggled.connect(self._prefetch_changed)
+        self.standby_action = rot_menu.addAction(f'Keep recent cameras warm ({STANDBY_SECONDS}s)')
+        self.standby_action.setCheckable(True)
+        self.standby_action.setChecked(True)
+        self.standby_action.toggled.connect(self._standby_changed)
         self._rotate_fill_act = rot_menu.addAction('Always fill grid')
         self._rotate_fill_act.setCheckable(True)
         self._rotate_fill_act.toggled.connect(self.set_rotate_fill_grid)
@@ -1806,6 +1953,7 @@ class Window(QWidget):
         self.tree.setDragDropMode(QTreeWidget.DragOnly)
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(14)
+        self.tree.currentItemChanged.connect(self._rotation_selection_changed)
         self.tree.itemClicked.connect(self._on_tree_clicked)
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1868,6 +2016,14 @@ class Window(QWidget):
         self.hint.setObjectName('help')
         self.hint.setWordWrap(True)
         root.addWidget(self.hint)
+        # A successful close on another tile must not hide a recording error.
+        self.recording_error = QLabel()
+        self.recording_error.setObjectName('err')
+        self.recording_error.setWordWrap(True)
+        self.recording_error.setTextFormat(Qt.RichText)
+        self.recording_error.linkActivated.connect(self.recording_error.hide)
+        self.recording_error.hide()
+        root.addWidget(self.recording_error)
 
     # ---- Non-secret settings persistence ----
 
@@ -1909,13 +2065,28 @@ class Window(QWidget):
         self.reconnect_check.setChecked(bool(data.get('auto_reconnect', True)))
         if isinstance(data.get('rotate_interval_sec'), int) and 2 <= data['rotate_interval_sec'] <= 600:
             self.set_rotate_interval(int(data['rotate_interval_sec']), save=False)
-        if data.get('rotate_scope') in ('active', 'all'):
-            self.set_rotate_scope(str(data['rotate_scope']), save=False)
+        def valid_key(key):
+            return isinstance(key, str) and len(key) == 64 and all(c in '0123456789abcdef' for c in key)
+
+        selected_key = data.get('rotate_selected_source')
+        if valid_key(selected_key):
+            self._rotate_selected_key = selected_key
+        cameras = data.get('tour_cameras')
+        if isinstance(cameras, dict):
+            for key, values in cameras.items():
+                if valid_key(key) and isinstance(values, list):
+                    channels = sorted({ch for ch in values if type(ch) is int and 0 < ch <= 65535})
+                    if channels:
+                        self.tour_cameras[key] = channels
+        self.set_rotate_scope(str(data.get('rotate_scope', 'active')), save=False)
+        self.standby_action.setChecked(data.get('warm_standby', True) is True)
+        pacing = data.get('recorder_pacing')
+        if isinstance(pacing, dict):
+            self._pacing = {k: v for k, v in pacing.items() if valid_key(k) and type(v) is int and 0 < v <= 3}
         colors = data.get('source_colors')
         if isinstance(colors, dict):
             for key, value in colors.items():
-                if (len(key) == 64 and all(c in '0123456789abcdef' for c in key)
-                        and isinstance(value, str) and QColor.isValidColorName(value)):
+                if valid_key(key) and isinstance(value, str) and QColor.isValidColorName(value):
                     self.source_colors[key] = QColor(value).name()
         self.set_rotate_fill_grid(data.get('rotate_fill_grid') is True)
         self.set_skip_inactive(data.get('rotate_skip_inactive') is True)
@@ -1940,6 +2111,20 @@ class Window(QWidget):
                 channels=[(i, f'Channel {i:02d}') for i in range(1, ch_count + 1)],
             )
 
+    def _collect_pacing(self):
+        changed = False
+        for src in self.sources.values():
+            if src.a_recorder:
+                key = hashlib.sha256(src.source_id.encode()).hexdigest()
+                remaining = src.a_recorder.pacing.remaining
+                if self._pacing.get(key, 0) != remaining:
+                    changed = True
+                    if remaining:
+                        self._pacing[key] = remaining
+                    else:
+                        self._pacing.pop(key, None)
+        return changed
+
     def _save_settings(self) -> bool:
         if self._loading_settings:
             return False
@@ -1959,7 +2144,10 @@ class Window(QWidget):
                     'channel_count': len(src.channels),
                 }
             )
+        self._collect_pacing()
         payload = {
+            'warm_standby': self.standby_action.isChecked(),
+            'recorder_pacing': self._pacing,
             'saved_sessions': list(self.saved_sessions),
             'saved_p2pa': self._a_handle,
             'fill_video': self.fill_video,
@@ -1974,6 +2162,8 @@ class Window(QWidget):
             'auto_reconnect': self.reconnect_check.isChecked(),
             'rotate_interval_sec': self.rotate_interval_sec,
             'rotate_scope': self.rotate_scope,
+            'rotate_selected_source': self._rotate_selected_key,
+            'tour_cameras': self.tour_cameras,
             'rotate_skip_inactive': self.skip_inactive,
             'rotate_fill_grid': self.rotate_fill_grid,
             'source_colors': self.source_colors,
@@ -1992,7 +2182,7 @@ class Window(QWidget):
         for tile in self.tiles[:self.grid_size]:
             a = tile.assignment
             if a:
-                slots.append(dict(source=hashlib.sha256(a.source_id.encode()).hexdigest(),
+                slots.append(dict(source=source_key(a.source_id),
                                   channel=a.channel, stream=AUTO_STREAM if tile.auto_stream else a.stream,
                                   rotation=tile.rotation_deg, live=a.source_id in self.sessions))
             else:
@@ -2053,7 +2243,7 @@ class Window(QWidget):
     def _restore_available(self):
         if not self._pending_slots or self.closing:
             return
-        by_key = {hashlib.sha256(sid.encode()).hexdigest(): sid for sid in self.sources}
+        by_key = {source_key(sid): sid for sid in self.sources}
         resume = False
         for i, slot in list(self._pending_slots.items()):
             sid = by_key.get(slot['source'])
@@ -2252,6 +2442,7 @@ class Window(QWidget):
         self.a_btn.setText('Sign out of Easy7 P2P(A)')
         for d in client.recorders:
             sid = 'p2pa-' + hashlib.sha256(d.iot_id.encode()).hexdigest()
+            d.pacing.restore(self._pacing.get(hashlib.sha256(sid.encode()).hexdigest(), 0))
             self.sources[sid] = SourceSpec(sid, d.name, 'p2pa', a_client=client, a_recorder=d,
                                           channels=[(cam.number, cam.name) for cam in d.cameras])
         self._rebuild_tree()
@@ -2301,6 +2492,7 @@ class Window(QWidget):
         # Preserve slot assignments and the saved login across a policy change.
         if self._a_pending or not self.a_client or not self._a_handle:
             return
+        self._collect_pacing()
         self._a_resume = self.live_active
         for sid in [k for k, src in self.sources.items() if src.kind == 'p2pa']:
             self._stop_source(sid)
@@ -2470,6 +2662,7 @@ class Window(QWidget):
         for tile in self.tiles:
             if tile.assignment and tile.assignment.source_id == source_id:
                 tile.clear_slot()
+        self._collect_pacing()
         self._stop_source(source_id)
         del self.sources[source_id]
         self.source_status.pop(source_id, None)
@@ -2566,8 +2759,7 @@ class Window(QWidget):
     # ---- Sidebar tree ----
 
     def source_color(self, sid: str) -> str:
-        # Cloud source IDs contain recorder serials. Store only an opaque lookup key.
-        key = hashlib.sha256(sid.encode()).hexdigest()
+        key = source_key(sid)
         if key not in self.source_colors:
             palette = list(SOURCE_COLORS.values())
             used = list(self.source_colors.values())
@@ -2575,7 +2767,7 @@ class Window(QWidget):
         return self.source_colors[key]
 
     def _set_source_color(self, sid: str, color: str | None):
-        key = hashlib.sha256(sid.encode()).hexdigest()
+        key = source_key(sid)
         if color is None:
             self.source_colors.pop(key, None)
         elif QColor.isValidColorName(color):
@@ -2602,6 +2794,8 @@ class Window(QWidget):
         for button in (self.add_grid_btn, self.fill_btn, self.test_btn, self.clear_grid_btn, self.filter_edit):
             button.setEnabled(bool(self.sources))
         selected = self._selected_tree_target()
+        if not selected[0] and self.rotate_scope == 'selected' and self._rotate_selected_key:
+            selected = next(((sid, 0) for sid in self.sources if source_key(sid) == self._rotate_selected_key), selected)
         scroll = self.tree.verticalScrollBar().value()
         expanded = {}
         for i in range(self.tree.topLevelItemCount()):
@@ -2749,6 +2943,7 @@ class Window(QWidget):
             tile.clear_requested.connect(self.clear_tile)
             tile.snapshot_requested.connect(self._snapshot_tile)
             tile.record_toggled.connect(self._toggle_record_tile)
+            tile.recording_result.connect(self._recording_result)
             tile.setVisible(False)
             self.tiles.append(tile)
 
@@ -2760,12 +2955,16 @@ class Window(QWidget):
         if self.auto_rotate:
             self._start_rotate_timer()
         self.current_layout = spec
+        for tile in self.tiles[spec.count:self.grid_size]:
+            tile.stop_recording()
         self.grid_size = spec.count
         self._ensure_tiles(self.grid_size)
         self._apply_grid_layout()
         if self.selected_tile >= self.grid_size:
             self._select_tile(0)
-        if self.auto_rotate and self.rotate_fill_grid:
+        if self.auto_rotate and self.rotate_scope in ('selected', 'custom'):
+            self._show_playlist_page(self._rotation_pool())
+        elif self.auto_rotate and self.rotate_fill_grid:
             self._rotation_tail = None
             self._fill_rotation_gaps(self._rotation_pool())
         self._save_settings()
@@ -2834,6 +3033,8 @@ class Window(QWidget):
             self.maximized_tile = idx
         self._apply_grid_layout()
         self.quality_timer.start()
+        if self.live_active:
+            self.reconcile_sessions()
         if self.auto_rotate and (self.maximized_tile is None or not self.rotate_pause_maximized):
             self._start_rotate_timer()
 
@@ -2858,7 +3059,16 @@ class Window(QWidget):
         tile.auto_stream = st == AUTO_STREAM and src.kind != 'rtsp'
         if st == AUTO_STREAM:
             st = self._auto_stream_for(tile, source_id, int(channel)) if tile.auto_stream else 1
+        self._park_camera(tile)
         tile.assign(src, int(channel), st)
+        saved = self._standby.pop((source_id, int(channel)), None)
+        if saved and saved.stream == st and saved.expires > time.monotonic() and source_id in self.sessions:
+            tile.decoder = saved.decoder
+            received, frame = saved.preview
+            if time.monotonic() - received < ROTATE_FRAME_GRACE:
+                tile._frame_times.append(received)
+                tile.pending_image = frame
+                tile.paint_pending()
         tile.set_source_color(self.source_color(source_id))
         self._update_quality_label(tile)
         if source_id in self.source_transport:
@@ -2926,6 +3136,7 @@ class Window(QWidget):
             if i < len(chs):
                 self.assign_tile(i, source_id, chs[i], self.default_stream, reconcile=False)
             else:
+                self._park_camera(self.tiles[i])
                 self.tiles[i].clear_slot()
         if auto_connect:
             self.live_active = True
@@ -2934,6 +3145,17 @@ class Window(QWidget):
             self.reconcile_sessions()
 
     def step_page(self, delta: int) -> None:
+        if self.auto_rotate:
+            pool = self._rotation_pool()
+            if len(pool) > self.grid_size:
+                if self.rotate_fill_grid:
+                    start = (self.rotate_offset + delta * self.grid_size) % len(pool)
+                else:
+                    pages = (len(pool) + self.grid_size - 1) // self.grid_size
+                    start = ((self.rotate_offset // self.grid_size + delta) % pages) * self.grid_size
+                self._show_playlist_page(pool, start)
+                self._start_rotate_timer()
+            return
         sid = self._last_fill_source_id
         if not sid or sid not in self.sources:
             a = self.tiles[self.selected_tile].assignment
@@ -2950,6 +3172,34 @@ class Window(QWidget):
         self.fill_grid_from_source(sid, start_ch=new_start, auto_connect=self.live_active)
 
     # ---- Grid auto-rotate (patrol tour) ----
+
+    def _choose_rotation_cameras(self):
+        if not self.sources:
+            self.hint.setText('Add a source before choosing cameras for rotation.')
+            return
+        dialog = RotationCameraDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            # Sources still syncing were not editable in this dialog.
+            for key, channels in dialog.selection().items():
+                if channels:
+                    self.tour_cameras[key] = channels
+                else:
+                    self.tour_cameras.pop(key, None)
+            self.set_rotate_scope('custom')
+        dialog.deleteLater()
+
+    def _rotation_selection_changed(self, item, _previous):
+        if self.rotate_scope == 'selected' and item is not None:
+            sid = item.data(0, Qt.UserRole)
+            if sid in self.sources and source_key(sid) != self._rotate_selected_key:
+                self.set_rotate_scope('selected')
+
+    def _show_playlist_page(self, pool, start=0):
+        self.rotate_offset = start
+        page = pool[start:start + self.grid_size]
+        if self.rotate_fill_grid and pool:
+            page = [pool[(start + i) % len(pool)] for i in range(self.grid_size)]
+        self._show_rotation_page(page)
 
     def _capture_rotate_sources(self) -> list[str]:
         seen: list[str] = []
@@ -2971,13 +3221,15 @@ class Window(QWidget):
         return src.kind == 'p2pa' and (not src.a_client or not src.a_client.can_play(self.relay_check.isChecked()))
 
     def _rotation_pool(self) -> list[tuple[str, int]]:
-        if self.rotate_scope == 'all':
-            sids = list(self.sources.keys())
-        else:
+        if self.rotate_scope == 'active':
             sids = [s for s in getattr(self, '_rotate_sources', []) if s in self.sources]
             if not sids:
                 sids = self._capture_rotate_sources()
                 self._rotate_sources = sids
+        elif self.rotate_scope == 'selected':
+            sids = [sid for sid in self.sources if source_key(sid) == self._rotate_selected_key]
+        else:
+            sids = self.sources
         pool: list[tuple[str, int]] = []
         now = time.monotonic()
         for sid in sids:
@@ -2986,7 +3238,10 @@ class Window(QWidget):
             if self.skip_inactive and self._source_skip_until.get(sid, 0) > now:
                 continue
             src = self.sources[sid]
+            chosen = set(self.tour_cameras.get(source_key(sid), ())) if self.rotate_scope == 'custom' else None
             for ch, _ in src.channels:
+                if chosen is not None and ch not in chosen:
+                    continue
                 # In Auto, an unavailable main feed gets a substream trial first.
                 stream = 1 if self.default_stream == AUTO_STREAM or src.kind == 'rtsp' else self.default_stream
                 if self.skip_inactive and self._skip_until.get((sid, ch, stream), 0) > now:
@@ -3004,6 +3259,10 @@ class Window(QWidget):
             self._rotation_tail = None
             self._fill_rotation_gaps(pool)
             self._ensure_rotation_live(pool)
+        elif self.auto_rotate and self.rotate_scope in ('selected', 'custom'):
+            pool = self._rotation_pool()
+            if pool:
+                self._show_playlist_page(pool, self.rotate_offset % len(pool))
         if self.auto_rotate:
             self._start_rotate_timer()
         self._save_settings()
@@ -3121,14 +3380,21 @@ class Window(QWidget):
         self._drop_prefetch(reconcile=False)
         current = self._desired_channels_by_source()
         for idx, (sid, channel) in enumerate(page):
-            if any(c == channel for c, _ in current.get(sid, [])):
+            saved = self._standby.pop((sid, channel), None)
+            if not saved and any(c == channel for c, _ in current.get(sid, [])):
                 continue
             stream = self.default_stream
             if self.sources[sid].kind == 'rtsp':
                 stream = 1
             elif stream == AUTO_STREAM:
                 stream = self._auto_stream_for(self.tiles[idx], sid, channel)
-            self._prefetch[(sid, channel, stream)] = Decoder()
+            key = (sid, channel, stream)
+            # The standby deadline may fall between prefetch and page change.
+            if saved and saved.stream == stream:
+                self._prefetch[key] = saved.decoder
+                self._previews[key] = saved.preview
+            else:
+                self._prefetch[key] = Decoder()
         self.reconcile_sessions()
 
     def _start_rotate_timer(self):
@@ -3239,10 +3505,10 @@ class Window(QWidget):
 
     def _toggle_rotation(self, enabled: bool):
         self.set_auto_rotate(enabled)
-        if enabled:
+        if self.auto_rotate:
             self._ensure_rotation_live(self._rotation_pool())
 
-    def set_auto_rotate(self, enabled: bool) -> None:
+    def set_auto_rotate(self, enabled: bool, *, reset_page: bool = False) -> None:
         self.auto_rotate = bool(enabled)
         self.rotate_btn.blockSignals(True)
         self.rotate_btn.setChecked(self.auto_rotate)
@@ -3250,20 +3516,27 @@ class Window(QWidget):
         if self.auto_rotate:
             self._rotate_sources = self._capture_rotate_sources()
             pool = self._rotation_pool()
-            # Align offset to first visible tile if present in pool
             first = self.tiles[0].assignment if self.tiles else None
-            if first and (first.source_id, first.channel) in pool:
+            self._rotation_tail = None
+            if reset_page or self.rotate_scope in ('selected', 'custom'):
+                if not pool:
+                    self.set_auto_rotate(False)
+                    self.hint.setText('Select an available source in the sidebar.' if self.rotate_scope == 'selected'
+                                      else 'Choose at least one available camera for rotation.')
+                    return
+                # Replace unrelated assignments immediately, even for a single short page.
+                self._show_playlist_page(pool)
+            elif first and (first.source_id, first.channel) in pool:
                 self.rotate_offset = pool.index((first.source_id, first.channel))
             else:
                 self.rotate_offset = 0
-            self._rotation_tail = None
             if self.rotate_fill_grid:
                 self._fill_rotation_gaps(pool)
             if self.skip_inactive or self.rotate_fill_grid:
                 self._ensure_rotation_live(pool)
             self._start_rotate_timer()
             self.rotate_btn.setText('Rotating')
-            scope_lbl = 'all sources' if self.rotate_scope == 'all' else f'{len(self._rotate_sources)} active source(s)'
+            scope_lbl = ROTATION_SCOPES[self.rotate_scope].lower()
             self.hint.setText(f'Auto-rotate ON: cycling {len(pool)} channels ({scope_lbl}) every {self.rotate_interval_sec}s.')
         else:
             self.rotate_timer.stop()
@@ -3288,16 +3561,20 @@ class Window(QWidget):
             self._save_settings()
 
     def set_rotate_scope(self, scope: str, save: bool = True) -> None:
-        if scope not in ('active', 'all'):
+        if scope not in ROTATION_SCOPES:
             return
         self.rotate_scope = scope
-        self._rotate_scope_active_act.setChecked(scope == 'active')
-        self._rotate_scope_all_act.setChecked(scope == 'all')
+        if scope == 'selected':
+            sid, _ = self._selected_tree_target()
+            if sid in self.sources:
+                self._rotate_selected_key = source_key(sid)
+        for key, action in self._rotate_scope_actions.items():
+            action.setChecked(scope == key)
+        self._choose_cameras_act.setText(f'Choose cameras ({sum(map(len, self.tour_cameras.values()))})…')
         if self.auto_rotate:
-            self._start_rotate_timer()
-            self._rotate_sources = self._capture_rotate_sources()
-            self.rotate_offset = 0
-            self._rotation_tail = None
+            self._skip_until.clear()
+            self._source_skip_until.clear()
+            self.set_auto_rotate(True, reset_page=True)
         if save:
             self._save_settings()
 
@@ -3335,6 +3612,7 @@ class Window(QWidget):
                 carry[(a.source_id, a.channel, a.stream)] = (
                     tile.decoder, tile.pending_image or tile.last_image, tile.last_frame_at)
                 tile.decoder = Decoder()
+                tile.reset_activity()
         for i, (sid, ch) in enumerate(page):
             self.assign_tile(i, sid, ch, reconcile=False)
             tile = self.tiles[i]
@@ -3347,18 +3625,21 @@ class Window(QWidget):
                     tile.paint_pending()
             elif key in self._prefetch:
                 tile.decoder = self._prefetch.pop(key)
-                frame = self._previews.pop(key, None)
-                if frame is not None and time.monotonic() - tile.decoder.last < ROTATE_FRAME_GRACE:
-                    tile._frame_times.append(tile.decoder.last)
-                    tile.pending_image = frame
+                preview = self._previews.pop(key, None)
+                if preview and time.monotonic() - preview[0] < ROTATE_FRAME_GRACE:
+                    tile._frame_times.append(preview[0])
+                    tile.pending_image = preview[1]
                     tile.paint_pending()
         self._drop_prefetch(reconcile=False)
         for tile in self.tiles[len(page):self.grid_size]:
+            self._pending_slots.pop(tile.index, None)
+            self._park_camera(tile)
             tile.clear_slot()
         if self.live_active:
             self.reconcile_sessions()
 
     def clear_tile(self, idx: int) -> None:
+        self._standby.clear()
         self._pending_slots.pop(idx, None)
         if 0 <= idx < len(self.tiles):
             self.tiles[idx].clear_slot()
@@ -3442,6 +3723,7 @@ class Window(QWidget):
             self.reconcile_sessions()
 
     def _on_policy_toggled(self) -> None:
+        self._standby.clear()
         self._save_settings()
         self._update_badge()
         # Drop relay-capable sessions immediately when the policy changes.
@@ -3462,10 +3744,98 @@ class Window(QWidget):
 
     # ---- Multi-source session orchestration ----
 
+    def _standby_changed(self, enabled):
+        if self._loading_settings:
+            return
+        if not enabled:
+            self._standby.clear()
+            self.reconcile_sessions()
+        self._save_settings()
+
+    def _park_camera(self, tile):
+        a = tile.assignment
+        if not a or not self.standby_action.isChecked() or a.source_id not in self.sessions:
+            return
+        src = self.sources.get(a.source_id)
+        if not src or (src.kind == 'easylive' and self.relay_check.isChecked()):
+            return
+        if src.a_client and not src.a_client.direct_only:
+            return
+        at = tile.last_frame_at
+        now = time.monotonic()
+        image = tile.pending_image or tile.last_image
+        if at is None or now - at >= ROTATE_FRAME_GRACE or image is None:
+            return
+        tile.stop_recording()
+        if src.a_client:
+            src.a_client.switching(src.a_recorder.pacing.interval == 0.15)
+        key = (a.source_id, a.channel)
+        self._standby.pop(key, None)
+        self._standby[key] = Standby(a.stream, tile.decoder, now + STANDBY_SECONDS, (at, image))
+        tile.decoder = Decoder()
+
+    def _forget_background(self, sid):
+        for pool in (self._standby, self._prefetch, self._previews):
+            for key in list(pool):
+                if key[0] == sid:
+                    del pool[key]
+
+    def _trim_standby(self):
+        now = time.monotonic()
+        visible = {(a.source_id, a.channel) for t in self.tiles[:self.grid_size] if (a := t.assignment)}
+        for key, saved in list(self._standby.items()):
+            if (key in visible or key[0] not in self.sessions or now >= saved.expires
+                    or now - saved.preview[0] >= ROTATE_FRAME_GRACE):
+                del self._standby[key]
+        while len(self._standby) > STANDBY_LIMIT:
+            del self._standby[next(iter(self._standby))]
+
+    def _maintain_playback(self):
+        if self.closing:
+            return
+        if self._collect_pacing():
+            self._save_settings()
+        before = len(self._standby)
+        self._trim_standby()
+        if before != len(self._standby):
+            self.reconcile_sessions()
+        if not self.live_active or not self.reconnect_check.isChecked():
+            return
+        now = time.monotonic()
+        groups = {}
+        for tile in self.tiles[:self.grid_size]:
+            a = tile.assignment
+            if a and a.source_id in self.sessions:
+                groups.setdefault((a.source_id, a.channel), []).append(tile)
+        for (sid, ch), tiles in groups.items():
+            session = self.sessions.get(sid)
+            if not session or session.retrying or session.stream_ready_at is None:
+                continue
+            # Duplicate tiles share a subscription. Any recent decode proves it is live.
+            if any(now - (t.last_frame_at if t.last_frame_at is not None else
+                          max(t.stream_started_at, session.stream_ready_at))
+                   < (FREEZE_SECONDS if t.last_frame_at is not None else 30) for t in tiles):
+                continue
+            for tile in tiles:
+                tile.decoder.reset()
+                tile.reset_activity()
+                tile.last_image = tile.pending_image = None
+                tile.canvas.setPixmap(QPixmap())
+                tile.meta_lbl.clear()
+                tile.set_status_text('Reconnecting camera…')
+            if self.sources[sid].kind == 'rtsp':
+                self._stop_source(sid)
+                self.reconcile_sessions()
+            else:
+                session.restart_channel((ch, min(t.assignment.stream for t in tiles)))
+
     def _desired_channels_by_source(self) -> dict[str, list[tuple[int, int]]]:
         """Collect all unique (channel, stream) pairs per source across active grid tiles."""
         per_source_map: dict[str, dict[int, int]] = {}
-        for i in range(self.grid_size):
+        order = list(range(self.grid_size))
+        if self.maximized_tile in order:
+            order.insert(0, order.pop(self.maximized_tile))
+        for i in order:
             a = self.tiles[i].assignment
             if a is None or a.source_id not in self.sources:
                 continue
@@ -3476,7 +3846,10 @@ class Window(QWidget):
         for sid, channel, stream in self._prefetch:
             if sid in self.sources:
                 per_source_map.setdefault(sid, {}).setdefault(channel, stream)
-        return {sid: sorted(ch_map.items()) for sid, ch_map in per_source_map.items() if ch_map}
+        for (sid, channel), saved in self._standby.items():
+            if sid in self.sessions:
+                per_source_map.setdefault(sid, {}).setdefault(channel, saved.stream)
+        return {sid: list(ch_map.items()) for sid, ch_map in per_source_map.items() if ch_map}
 
     def toggle_live(self) -> None:
         if self.live_active or self.sessions:
@@ -3499,6 +3872,8 @@ class Window(QWidget):
         self.reconcile_sessions()
 
     def stop_all(self) -> None:
+        self._standby.clear()
+        self._drop_prefetch(reconcile=False)
         self._a_resume = False
         for slot in self._pending_slots.values():
             slot['live'] = False
@@ -3513,11 +3888,15 @@ class Window(QWidget):
         self._update_badge()
 
     def _stop_source(self, source_id: str) -> None:
+        for tile in self.tiles:
+            if tile.assignment and tile.assignment.source_id == source_id:
+                tile.stop_recording()
+        self._forget_background(source_id)
         sess = self.sessions.pop(source_id, None)
         if sess is not None:
             src = self.sources.get(source_id)
             if src and src.kind == 'p2pa' and src.a_client:
-                src.a_client.switch_until = time.monotonic() + 0.55
+                src.a_client.switching(sess.stream_ready_at is not None and src.a_recorder.pacing.interval == 0.15)
             sess.stop.set()
         self.source_transport.pop(source_id, None)
         self._update_badge()
@@ -3525,6 +3904,7 @@ class Window(QWidget):
     def reconcile_sessions(self) -> None:
         if not self.live_active:
             return
+        self._trim_standby()
         desired = self._desired_channels_by_source()
 
         # Stop sources no longer displayed in the grid
@@ -3561,19 +3941,27 @@ class Window(QWidget):
         def on_frame(ch: int, kind: int, data: bytes) -> None:
             if self.sessions.get(source_id) is not sess:
                 return
+            visible = False
+            for tile in self.tiles[:self.grid_size]:
+                a = tile.assignment
+                if a and a.source_id == source_id and a.channel == ch:
+                    visible = True
+                    tile.push_packet(kind, data)
+            if visible:
+                return
+            saved = self._standby.get((source_id, ch))
+            if saved:
+                for img in saved.decoder.decode(kind, data):
+                    saved.preview = (time.monotonic(), img)
+                return
             for stream in (0, 1):
                 key = (source_id, ch, stream)
                 decoder = self._prefetch.get(key)
                 if decoder:
                     for img in decoder.decode(kind, data):
                         if self._prefetch.get(key) is decoder:
-                            self._previews[key] = img
+                            self._previews[key] = (time.monotonic(), img)
                     return
-            for i in range(self.grid_size):
-                tile = self.tiles[i]
-                a = tile.assignment
-                if a is not None and a.source_id == source_id and a.channel == ch:
-                    tile.push_packet(kind, data)
 
         sess = Session(
             status=lambda msg, s=source_id: self.signals.status.emit(s, msg),
@@ -3708,6 +4096,7 @@ class Window(QWidget):
             return
         if self.sessions.get(source_id) is session and self._recover_closed_a([source_id]):
             return
+        self._forget_background(source_id)
         self.sessions.pop(source_id, None)
         self.source_transport.pop(source_id, None)
         src = self.sources.get(source_id)
@@ -3716,6 +4105,7 @@ class Window(QWidget):
         self.source_status[source_id] = msg
         for tile in self.tiles:
             if tile.assignment and tile.assignment.source_id == source_id:
+                tile.stop_recording()
                 tile.last_image = None
                 tile.pending_image = None
                 tile.canvas.setPixmap(QPixmap())
@@ -3789,9 +4179,23 @@ class Window(QWidget):
         if started and path:
             self.hint.setText(f'Recording MP4: {path}')
         elif path:
-            self.hint.setText(f'Recording saved: {path}')
+            self.hint.setText(f'Finishing recording: {path}')
         else:
             self.hint.setText('Assign a channel to the selected tile before recording.')
+
+    def _recording_result(self, path: Path, error: str) -> None:
+        if error:
+            message = f'Recording failed for {path.name}: {error}'
+            self.recording_error.setText(f'{escape(message)} &nbsp; <a href="dismiss">Dismiss</a>')
+            self.recording_error.show()
+            if self.hint.text().endswith(str(path)):
+                self.hint.clear()
+            if self.closing:
+                QMessageBox.warning(self, 'Recording failed', message)
+        elif not self.closing:
+            self.hint.setText(f'Recording saved: {path}')
+        if self.closing and not self.sessions and not any(t._recordings for t in self.tiles):
+            QTimer.singleShot(0, self.close)
 
     def _toggle_sidebar(self, visible: bool) -> None:
         self.sidebar.setVisible(visible)
@@ -3836,6 +4240,10 @@ class Window(QWidget):
             self.stop_all()
             event.ignore()
             self.hint.setText('Closing connections…')
+            return
+        if any(tile._recordings for tile in self.tiles):
+            event.ignore()
+            self.hint.setText('Finishing recordings…')
             return
         if self.a_client:
             self.a_client.close()

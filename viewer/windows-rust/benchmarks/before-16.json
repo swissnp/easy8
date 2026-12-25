@@ -1,0 +1,50 @@
+[
+  {
+    "view": "qt",
+    "all_started_ms": 19,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.915,
+    "rss_sum_mib": 163.0
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 98,
+    "frames": 944,
+    "min_frames": 59,
+    "cpu_seconds": 2.934,
+    "rss_sum_mib": 375.4
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 97,
+    "frames": 944,
+    "min_frames": 59,
+    "cpu_seconds": 3.031,
+    "rss_sum_mib": 376.4
+  },
+  {
+    "view": "qt",
+    "all_started_ms": 20,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.869,
+    "rss_sum_mib": 166.9
+  },
+  {
+    "view": "qt",
+    "all_started_ms": 22,
+    "frames": 960,
+    "min_frames": 60,
+    "cpu_seconds": 1.962,
+    "rss_sum_mib": 162.0
+  },
+  {
+    "view": "rust",
+    "all_started_ms": 99,
+    "frames": 944,
+    "min_frames": 59,
+    "cpu_seconds": 2.929,
+    "rss_sum_mib": 382.1
+  }
+]

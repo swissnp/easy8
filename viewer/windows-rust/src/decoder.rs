@@ -1,13 +1,12 @@
-//! Cross-platform video decoding (pure-Rust MJPEG + FFmpeg pipe for H.264/HEVC/RTSP),
-//! 90-degree RGBA rotation, PNG snapshots, and local MP4 recording.
-
+//! In-process camera decoding, RTSP playback, rotation and snapshots.
 use image::{ImageBuffer, ImageFormat, Rgba};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 pub const CODEC_H264: u32 = 1;
 pub const CODEC_HEVC: u32 = 23;
@@ -95,9 +94,12 @@ pub fn save_png_snapshot(frame: &DecodedFrame, path: &Path) -> Result<(), String
     if let Some(parent) = path.parent() {
         fs_create_dir(parent)?;
     }
-    let img: ImageBuffer<Rgba<u8>, _> =
-        ImageBuffer::from_raw(frame.width as u32, frame.height as u32, frame.rgba.clone())
-            .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
+    let img: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(
+        frame.width as u32,
+        frame.height as u32,
+        frame.rgba.as_slice(),
+    )
+    .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
     img.save_with_format(path, ImageFormat::Png)
         .map_err(|e| format!("Failed to save PNG snapshot: {e}"))
 }
@@ -121,88 +123,140 @@ pub fn decode_mjpeg(data: &[u8]) -> Result<DecodedFrame, String> {
     })
 }
 
-/// Parse one uncompressed 24-bit or 32-bit BMP image from a byte buffer.
-/// Returns `Ok(Some((frame, consumed_bytes)))` when a full BMP is available,
-/// `Ok(None)` when more bytes are needed, or `Err` on corrupted header.
-pub fn parse_bmp_frame(buf: &[u8]) -> Result<Option<(DecodedFrame, usize)>, String> {
-    if buf.len() < 54 {
-        return Ok(None);
+/// PAM gives us both the actual dimensions and an RGBA buffer in display order.
+/// Read the payload directly into the texture buffer, including on resolution changes.
+fn read_frame(input: &mut impl BufRead) -> Option<DecodedFrame> {
+    let mut header = String::new();
+    let mut limited = input.take(512);
+    let (mut width, mut height, mut depth, mut maxval) = (0usize, 0usize, 0usize, 0usize);
+    if limited.read_line(&mut header).ok()? == 0 || header.trim() != "P7" {
+        return None;
     }
-    if &buf[0..2] != b"BM" {
-        return Err("Invalid BMP signature in decoder stream".into());
-    }
-    let file_size = u32::from_le_bytes([buf[2], buf[3], buf[4], buf[5]]) as usize;
-    let pixel_offset = u32::from_le_bytes([buf[10], buf[11], buf[12], buf[13]]) as usize;
-    let width = i32::from_le_bytes([buf[18], buf[19], buf[20], buf[21]]);
-    let height_signed = i32::from_le_bytes([buf[22], buf[23], buf[24], buf[25]]);
-    let bpp = u16::from_le_bytes([buf[28], buf[29]]);
-
-    if width <= 0 || width > 8192 || height_signed == 0 || height_signed.unsigned_abs() > 8192 {
-        return Err(format!("Unsupported BMP dimensions {width}x{height_signed}"));
-    }
-    if bpp != 24 && bpp != 32 {
-        return Err(format!("Unsupported BMP bit depth: {bpp}"));
-    }
-    let w = width as usize;
-    let h = height_signed.unsigned_abs() as usize;
-    let top_down = height_signed < 0;
-    let bytes_per_pixel = (bpp / 8) as usize;
-    let row_stride = (w * bytes_per_pixel).div_ceil(4) * 4;
-    let min_size = pixel_offset + row_stride * h;
-    let total = file_size.max(min_size);
-    if buf.len() < total {
-        return Ok(None);
-    }
-
-    let mut rgba = vec![255u8; w * h * 4];
-    for row in 0..h {
-        let src_row = if top_down { row } else { h - 1 - row };
-        let src_off = pixel_offset + src_row * row_stride;
-        let dst_off = row * w * 4;
-        for x in 0..w {
-            let sp = src_off + x * bytes_per_pixel;
-            let dp = dst_off + x * 4;
-            rgba[dp] = buf[sp + 2]; // R
-            rgba[dp + 1] = buf[sp + 1]; // G
-            rgba[dp + 2] = buf[sp]; // B
-            rgba[dp + 3] = 255;
+    loop {
+        header.clear();
+        if limited.read_line(&mut header).ok()? == 0 || !header.ends_with('\n') {
+            return None;
+        }
+        let mut fields = header.split_ascii_whitespace();
+        match fields.next()? {
+            "WIDTH" => width = fields.next()?.parse().ok()?,
+            "HEIGHT" => height = fields.next()?.parse().ok()?,
+            "DEPTH" => depth = fields.next()?.parse().ok()?,
+            "MAXVAL" => maxval = fields.next()?.parse().ok()?,
+            "ENDHDR" => break,
+            _ => {}
         }
     }
+    if !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
+        || width * height > 4096 * 4096
+        || depth != 4
+        || maxval != 255
+    {
+        return None;
+    }
+    let mut rgba = vec![0; width * height * 4];
+    input.read_exact(&mut rgba).ok()?;
+    Some(DecodedFrame {
+        width,
+        height,
+        rgba,
+    })
+}
 
-    Ok(Some((
-        DecodedFrame {
-            width: w,
-            height: h,
-            rgba,
-        },
-        total,
-    )))
+fn video_command() -> Result<Command, String> {
+    let Some(ffmpeg) = find_ffmpeg() else {
+        return Err(
+            "FFmpeg missing. Extract the complete Channel One package, including FFmpeg.".into(),
+        );
+    };
+    let mut cmd = Command::new(ffmpeg);
+    configure_hidden_command(&mut cmd);
+    // Do not let each grid tile start a full CPU-sized decoder and filter pool.
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-filter_threads",
+        "1",
+        "-threads:v",
+        "2",
+        "-flags",
+        "low_delay",
+    ]);
+    Ok(cmd)
+}
+
+fn start_video(mut cmd: Command) -> Result<Child, String> {
+    cmd.args([
+        "-map",
+        "0:v:0",
+        "-fps_mode",
+        "passthrough",
+        "-threads:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "-c:v",
+        "pam",
+        "-pix_fmt",
+        "rgba",
+        "-flush_packets",
+        "1",
+        "pipe:1",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .map_err(|e| format!("Failed to start FFmpeg: {e}"))
 }
 
 /// Locate `ffmpeg` / `ffmpeg.exe`: next to executable first, then common paths / PATH.
 pub fn find_ffmpeg() -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let exe_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            #[cfg(windows)]
+            {
+                let bundled = dir.join("libav").join(exe_name);
+                if bundled.is_file() {
+                    return Some(bundled);
+                }
+            }
             let local = dir.join(exe_name);
             if local.is_file() {
                 return Some(local);
+            }
+            #[cfg(target_os = "macos")]
+            if dir.ends_with("Contents/MacOS") {
+                let resource = dir.parent()?.join("Resources/ffmpeg");
+                if resource.is_file() {
+                    return Some(resource);
+                }
             }
         }
     }
     #[cfg(not(windows))]
     {
-        for candidate in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
+        for candidate in [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ] {
             let p = PathBuf::from(candidate);
             if p.is_file() {
                 return Some(p);
             }
         }
     }
-    if let Ok(path_var) = std::env::var("PATH") {
-        let sep = if cfg!(windows) { ';' } else { ':' };
-        for dir in path_var.split(sep) {
-            let p = PathBuf::from(dir).join(exe_name);
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var).filter(|p| p.is_absolute()) {
+            let p = dir.join(exe_name);
             if p.is_file() {
                 return Some(p);
             }
@@ -211,7 +265,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     None
 }
 
-fn configure_hidden_command(cmd: &mut Command) {
+pub(crate) fn configure_hidden_command(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -224,163 +278,116 @@ fn configure_hidden_command(cmd: &mut Command) {
     }
 }
 
-/// Streaming decoder that handles pure-Rust MJPEG directly and spawns an
-/// `ffmpeg` `image2pipe -vcodec bmp` worker for H.264 / HEVC Annex-B streams.
+#[path = "video.rs"]
+mod video;
+
+/// Load the bridge in parallel with UI startup and account restoration.
+/// Missing libraries are reported through the normal per-stream error path.
+pub fn preload_video() {
+    let _ = thread::Builder::new()
+        .name("video-startup".into())
+        .spawn(|| {
+            let _ = video::Codec::new(false);
+        });
+}
+
+/// A bounded, independent decoder per camera. The SDK supplies complete
+/// Annex-B access units, while byte-stream inputs can use the parser.
 pub struct StreamDecoder {
     kind: u32,
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
+    packets: Option<mpsc::SyncSender<(Vec<u8>, bool)>>,
     stop: Arc<AtomicBool>,
-    reader: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<()>>,
     on_frame: Arc<dyn Fn(DecodedFrame) + Send + Sync>,
-    ffmpeg_missing_reported: bool,
 }
 
 impl StreamDecoder {
     pub fn new(on_frame: Arc<dyn Fn(DecodedFrame) + Send + Sync>) -> Self {
         Self {
             kind: 0,
-            child: None,
-            stdin: None,
+            packets: None,
             stop: Arc::new(AtomicBool::new(false)),
-            reader: None,
+            worker: None,
             on_frame,
-            ffmpeg_missing_reported: false,
         }
     }
 
     pub fn push_packet(&mut self, kind: u32, data: &[u8]) -> Result<(), String> {
+        self.enqueue(kind, data, false)
+    }
+
+    fn enqueue(&mut self, kind: u32, data: &[u8], fragmented: bool) -> Result<(), String> {
+        if data.len() > 16 * 1024 * 1024 {
+            return Err("Video packet exceeds 16 MiB.".into());
+        }
         if kind == CODEC_MJPEG {
-            if self.child.is_some() {
+            if self.worker.is_some() {
                 self.stop_worker();
-                self.kind = 0;
             }
             if let Ok(frame) = decode_mjpeg(data) {
                 (self.on_frame)(frame);
             }
             return Ok(());
         }
-        if kind != CODEC_H264 && kind != CODEC_HEVC {
+        if !matches!(kind, CODEC_H264 | CODEC_HEVC) || data.is_empty() {
             return Ok(());
         }
-        if self.kind != kind || self.stdin.is_none() {
-            self.restart_ffmpeg(kind)?;
+        if self.kind != kind || self.worker.as_ref().is_none_or(|w| w.is_finished()) {
+            self.start_worker(kind)?;
         }
-        if let Some(stdin) = self.stdin.as_mut() {
-            if stdin.write_all(data).is_err() {
-                // Restart once if ffmpeg exited (e.g., resolution change)
-                self.restart_ffmpeg(kind)?;
-                if let Some(stdin2) = self.stdin.as_mut() {
-                    let _ = stdin2.write_all(data);
-                }
-            }
+        match self
+            .packets
+            .as_ref()
+            .unwrap()
+            .try_send((data.to_owned(), fragmented))
+        {
+            // Skip overload on this feed only. A later keyframe resynchronizes it.
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => Ok(()),
+            Err(_) => Err("Camera decoder stopped.".into()),
         }
-        Ok(())
     }
 
-    fn restart_ffmpeg(&mut self, kind: u32) -> Result<(), String> {
+    fn start_worker(&mut self, kind: u32) -> Result<(), String> {
         self.stop_worker();
-        let Some(ffmpeg) = find_ffmpeg() else {
-            if !self.ffmpeg_missing_reported {
-                self.ffmpeg_missing_reported = true;
-                return Err(
-                    "ffmpeg not found. Place ffmpeg.exe next to channel-one.exe (or in PATH) to decode H.264/HEVC."
-                        .into(),
-                );
-            }
-            return Ok(());
-        };
-        let fmt = if kind == CODEC_HEVC { "hevc" } else { "h264" };
-        let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-probesize",
-            "32",
-            "-analyzeduration",
-            "0",
-            "-flags",
-            "low_delay",
-            "-f",
-            fmt,
-            "-i",
-            "pipe:0",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "bmp",
-            "-flush_packets",
-            "1",
-            "pipe:1",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-        configure_hidden_command(&mut cmd);
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to start ffmpeg decoder: {e}"))?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
+        let mut codec = video::Codec::new(kind == CODEC_HEVC)?;
+        let (tx, rx) = mpsc::sync_channel::<(Vec<u8>, bool)>(12);
         let stop = Arc::new(AtomicBool::new(false));
-        let stop_clone = stop.clone();
+        let cancelled = stop.clone();
         let cb = self.on_frame.clone();
-
-        let reader = stdout.map(|mut out| {
-            thread::spawn(move || {
-                let mut buf: Vec<u8> = Vec::with_capacity(2 * 1024 * 1024);
-                let mut tmp = [0u8; 65536];
-                while !stop_clone.load(Ordering::Relaxed) {
-                    match out.read(&mut tmp) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            buf.extend_from_slice(&tmp[..n]);
-                            loop {
-                                match parse_bmp_frame(&buf) {
-                                    Ok(Some((frame, consumed))) => {
-                                        buf.drain(..consumed);
-                                        cb(frame);
-                                    }
-                                    Ok(None) => break,
-                                    Err(_) => {
-                                        // Re-sync to next "BM" header if needed
-                                        if let Some(pos) =
-                                            buf.windows(2).skip(1).position(|w| w == b"BM")
-                                        {
-                                            buf.drain(..pos + 1);
-                                        } else {
-                                            buf.clear();
-                                            break;
-                                        }
-                                    }
-                                }
+        let worker = thread::Builder::new()
+            .name("camera-decode".into())
+            .spawn(move || {
+                for (packet, fragmented) in rx {
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if codec
+                        .decode(&packet, fragmented, |frame| {
+                            if !cancelled.load(Ordering::Acquire) {
+                                cb(frame);
                             }
-                        }
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
                 }
             })
-        });
-
+            .map_err(|e| format!("Could not start decoder. {e}"))?;
         self.kind = kind;
-        self.child = Some(child);
-        self.stdin = stdin;
+        self.packets = Some(tx);
         self.stop = stop;
-        self.reader = reader;
+        self.worker = Some(worker);
         Ok(())
     }
 
     pub fn stop_worker(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.stdin.take();
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(handle) = self.reader.take() {
+        self.stop.store(true, Ordering::Release);
+        self.packets.take();
+        if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+        self.kind = 0;
     }
 }
 
@@ -390,223 +397,78 @@ impl Drop for StreamDecoder {
     }
 }
 
-/// Stream an RTSP or HTTP media URL directly via `ffmpeg` -> BMP frames.
+/// Stream an RTSP or HTTP media URL via FFmpeg.
 pub fn run_rtsp_ffmpeg(
     url: &str,
     stop: &Arc<AtomicBool>,
     on_frame: &dyn Fn(DecodedFrame),
 ) -> Result<(), String> {
-    let ffmpeg = find_ffmpeg().ok_or_else(|| {
-        "ffmpeg not found. Place ffmpeg.exe next to channel-one.exe (or in PATH) for RTSP playback."
-            .to_string()
-    })?;
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "error"]);
-    if url.trim().to_ascii_lowercase().starts_with("rtsp") {
-        cmd.args(["-rtsp_transport", "tcp", "-fflags", "nobuffer"]);
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
     }
-    cmd.args([
-        "-flags",
-        "low_delay",
-        "-i",
-        url,
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "bmp",
-        "pipe:1",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-    configure_hidden_command(&mut cmd);
+    let mut cmd = video_command()?;
+    if url.trim().to_ascii_lowercase().starts_with("rtsp") {
+        // Bound probing without nobuffer, which can discard the first keyframe.
+        cmd.args([
+            "-rtsp_transport",
+            "tcp",
+            "-timeout",
+            "8000000",
+            "-analyzeduration",
+            "250000",
+            "-probesize",
+            "131072",
+        ]);
+    }
+    cmd.args(["-i", url]).stdin(Stdio::null());
+    read_rtsp_child(start_video(cmd)?, stop, on_frame)
+}
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start ffmpeg for RTSP: {e}"))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "RTSP decoder stdout unavailable".to_string())?;
-
-    let mut buf: Vec<u8> = Vec::with_capacity(2 * 1024 * 1024);
-    let mut tmp = [0u8; 65536];
-    let mut got_any = false;
-
-    while !stop.load(Ordering::Relaxed) {
-        match stdout.read(&mut tmp) {
-            Ok(0) => break,
-            Err(_) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&tmp[..n]);
-                loop {
-                    match parse_bmp_frame(&buf) {
-                        Ok(Some((frame, consumed))) => {
-                            buf.drain(..consumed);
-                            got_any = true;
-                            on_frame(frame);
-                        }
-                        Ok(None) => break,
-                        Err(_) => {
-                            if let Some(pos) = buf.windows(2).skip(1).position(|w| w == b"BM") {
-                                buf.drain(..pos + 1);
-                            } else {
-                                buf.clear();
-                                break;
-                            }
-                        }
-                    }
-                }
+fn read_rtsp_child(
+    mut child: Child,
+    stop: &AtomicBool,
+    on_frame: &dyn Fn(DecodedFrame),
+) -> Result<(), String> {
+    let mut out = BufReader::new(child.stdout.take().expect("piped stdout"));
+    // A camera can go silent indefinitely. Keep the blocking pipe read off the
+    // session thread so Stop can always kill and reap the child.
+    let (tx, rx) = mpsc::sync_channel(1);
+    let reader = thread::spawn(move || {
+        while let Some(frame) = read_frame(&mut out) {
+            if tx.send(frame).is_err() {
+                break;
             }
         }
+    });
+    let mut got_any = false;
+    while !stop.load(Ordering::Acquire) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(frame) => {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                got_any = true;
+                on_frame(frame);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
-
+    drop(rx);
     let _ = child.kill();
     let _ = child.wait();
-    if !stop.load(Ordering::Relaxed) && !got_any {
+    let _ = reader.join();
+    if !stop.load(Ordering::Acquire) && !got_any {
         return Err("RTSP stream closed without delivering video frames.".into());
     }
     Ok(())
 }
 
-/// Local MP4 recorder piping decoded RGBA frames into `ffmpeg` (`libx264` ultrafast).
-pub struct Mp4Recorder {
-    pub path: PathBuf,
-    inner: Mutex<RecorderInner>,
-}
-
-struct RecorderInner {
-    width: usize,
-    height: usize,
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
-    closed: bool,
-    pub frames_written: u64,
-}
-
-impl Mp4Recorder {
-    pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            inner: Mutex::new(RecorderInner {
-                width: 0,
-                height: 0,
-                child: None,
-                stdin: None,
-                closed: false,
-                frames_written: 0,
-            }),
-        }
-    }
-
-    pub fn write_frame(&self, frame: &DecodedFrame) -> Result<(), String> {
-        let mut guard = self.inner.lock().map_err(|_| "Recorder lock poisoned")?;
-        if guard.closed {
-            return Ok(());
-        }
-        let w = frame.width & !1;
-        let h = frame.height & !1;
-        if w < 16 || h < 16 {
-            return Ok(());
-        }
-        if guard.stdin.is_none() {
-            let ffmpeg = find_ffmpeg().ok_or_else(|| {
-                "ffmpeg not found. Place ffmpeg.exe next to channel-one.exe to record MP4."
-                    .to_string()
-            })?;
-            if let Some(parent) = self.path.parent() {
-                fs_create_dir(parent)?;
-            }
-            let size = format!("{w}x{h}");
-            let mut cmd = Command::new(ffmpeg);
-            cmd.args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-s",
-                &size,
-                "-r",
-                "20",
-                "-i",
-                "pipe:0",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-crf",
-                "23",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-            ])
-            .arg(&self.path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-            configure_hidden_command(&mut cmd);
-
-            let mut child = cmd
-                .spawn()
-                .map_err(|e| format!("Failed to launch ffmpeg MP4 recorder: {e}"))?;
-            let stdin = child.stdin.take();
-            guard.width = w;
-            guard.height = h;
-            guard.child = Some(child);
-            guard.stdin = stdin;
-        }
-
-        if guard.width == frame.width && guard.height == frame.height {
-            if let Some(stdin) = guard.stdin.as_mut() {
-                let _ = stdin.write_all(&frame.rgba);
-                guard.frames_written += 1;
-            }
-        } else {
-            // Crop/pad to initial even dimensions if stream changed resolution
-            let mut row_buf = vec![0u8; guard.width * guard.height * 4];
-            let copy_w = guard.width.min(frame.width) * 4;
-            let copy_h = guard.height.min(frame.height);
-            for y in 0..copy_h {
-                let src_off = y * frame.width * 4;
-                let dst_off = y * guard.width * 4;
-                row_buf[dst_off..dst_off + copy_w]
-                    .copy_from_slice(&frame.rgba[src_off..src_off + copy_w]);
-            }
-            if let Some(stdin) = guard.stdin.as_mut() {
-                let _ = stdin.write_all(&row_buf);
-                guard.frames_written += 1;
-            }
-        }
-        Ok(())
-    }
-
-    pub fn close(&self) -> (PathBuf, u64) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.closed = true;
-            guard.stdin.take();
-            if let Some(mut child) = guard.child.take() {
-                let _ = child.wait();
-            }
-            return (self.path.clone(), guard.frames_written);
-        }
-        (self.path.clone(), 0)
-    }
-}
-
-impl Drop for Mp4Recorder {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recorder::Mp4Recorder;
+    use std::io::Write;
 
     #[test]
     fn rotate_90_180_270_roundtrip() {
@@ -638,56 +500,51 @@ mod tests {
     }
 
     #[test]
-    fn parse_24bit_bmp_frame() {
-        // Construct a valid 2x2 24-bit bottom-up BMP
-        let mut bmp = vec![0u8; 54 + 16]; // row stride for 2*3=6 -> padded to 8; 2 rows = 16
-        bmp[0..2].copy_from_slice(b"BM");
-        bmp[2..6].copy_from_slice(&(70u32).to_le_bytes());
-        bmp[10..14].copy_from_slice(&(54u32).to_le_bytes());
-        bmp[14..18].copy_from_slice(&(40u32).to_le_bytes());
-        bmp[18..22].copy_from_slice(&(2i32).to_le_bytes());
-        bmp[22..26].copy_from_slice(&(2i32).to_le_bytes());
-        bmp[26..28].copy_from_slice(&(1u16).to_le_bytes());
-        bmp[28..30].copy_from_slice(&(24u16).to_le_bytes());
-        // Bottom row (y=1): blue (B=255,G=0,R=0), green (B=0,G=255,R=0)
-        bmp[54..57].copy_from_slice(&[255, 0, 0]);
-        bmp[57..60].copy_from_slice(&[0, 255, 0]);
-        // Top row (y=0): red (B=0,G=0,R=255), white (255,255,255)
-        bmp[62..65].copy_from_slice(&[0, 0, 255]);
-        bmp[65..68].copy_from_slice(&[255, 255, 255]);
-
-        let (frame, consumed) = parse_bmp_frame(&bmp).unwrap().unwrap();
-        assert_eq!(consumed, 70);
-        assert_eq!((frame.width, frame.height), (2, 2));
-        // Top-left pixel should be red (255,0,0,255)
-        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
-        // Bottom-left pixel should be blue (0,0,255,255)
-        assert_eq!(&frame.rgba[8..12], &[0, 0, 255, 255]);
+    fn read_rgba_frames_with_resolution_change() {
+        let mut bytes = Vec::new();
+        for width in [2, 3] {
+            write!(
+                bytes,
+                "P7\nWIDTH {width}\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+            )
+            .unwrap();
+            bytes.extend_from_slice(&[1, 2, 3, 255].repeat(width));
+        }
+        let mut input = BufReader::with_capacity(3, bytes.as_slice());
+        for width in [2, 3] {
+            let f = read_frame(&mut input).unwrap();
+            assert_eq!((f.width, f.height), (width, 1));
+            assert_eq!(f.rgba, [1, 2, 3, 255].repeat(width));
+        }
+        assert!(read_frame(&mut input).is_none());
     }
 
     #[test]
-    fn parse_top_down_32bit_bmp_and_partial_buffers() {
-        let mut bmp = vec![0u8; 54 + 8];
-        bmp[0..2].copy_from_slice(b"BM");
-        bmp[2..6].copy_from_slice(&(62u32).to_le_bytes());
-        bmp[10..14].copy_from_slice(&(54u32).to_le_bytes());
-        bmp[14..18].copy_from_slice(&(40u32).to_le_bytes());
-        bmp[18..22].copy_from_slice(&(2i32).to_le_bytes());
-        bmp[22..26].copy_from_slice(&(-1i32).to_le_bytes()); // top-down height=1
-        bmp[26..28].copy_from_slice(&(1u16).to_le_bytes());
-        bmp[28..30].copy_from_slice(&(32u16).to_le_bytes());
-        bmp[54..58].copy_from_slice(&[10, 20, 30, 0]); // B=10, G=20, R=30
-        bmp[58..62].copy_from_slice(&[40, 50, 60, 0]); // B=40, G=50, R=60
+    fn reject_truncated_or_invalid_frames() {
+        for (w, h, depth) in [(1, 1, 4), (8192, 8192, 4), (0, 1, 4), (1, 1, 3)] {
+            let header =
+                format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH {depth}\nMAXVAL 255\nENDHDR\nabc");
+            assert!(read_frame(&mut header.as_bytes()).is_none());
+        }
+        assert!(read_frame(&mut format!("P7\n{}", "a".repeat(1024)).as_bytes()).is_none());
+    }
 
-        // Partial buffer returns Ok(None)
-        assert!(parse_bmp_frame(&bmp[..30]).unwrap().is_none());
-        assert!(parse_bmp_frame(&bmp[..60]).unwrap().is_none());
-
-        let (frame, consumed) = parse_bmp_frame(&bmp).unwrap().unwrap();
-        assert_eq!(consumed, 62);
-        assert_eq!((frame.width, frame.height), (2, 1));
-        assert_eq!(&frame.rgba[0..4], &[30, 20, 10, 255]);
-        assert_eq!(&frame.rgba[4..8], &[60, 50, 40, 255]);
+    #[test]
+    fn stop_silent_rtsp_child() {
+        let mut cmd = video_command().unwrap();
+        cmd.args(["-f", "h264", "-i", "pipe:0"])
+            .stdin(Stdio::piped());
+        let child = start_video(cmd).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            signal.store(true, Ordering::Release);
+        });
+        let start = std::time::Instant::now();
+        read_rtsp_child(child, &stop, &|_| panic!("unexpected frame")).unwrap();
+        worker.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
@@ -757,12 +614,12 @@ mod tests {
             let mut dec = StreamDecoder::new(Arc::new(move |f| {
                 let _ = tx.send(f);
             }));
-            // Feed in chunks + flush by dropping stdin via stop_worker after wait
+            // Exercise the Annex-B parser with arbitrarily fragmented input.
             for chunk in output.stdout.chunks(4096) {
-                dec.push_packet(codec_id, chunk).unwrap();
+                dec.enqueue(codec_id, chunk, true).unwrap();
             }
-            // Drop stdin to flush final frames cleanly while reader drains
-            dec.stdin.take();
+            // Let the worker drain its queue.
+            dec.packets.take();
             let first = rx
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap_or_else(|_| panic!("expected decoded frame for {enc_name}"));
@@ -783,7 +640,11 @@ mod tests {
             };
             rec.write_frame(&frame).unwrap();
         }
-        let (saved_path, written) = rec.close();
+        let (saved_path, written) = rec
+            .close()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
         assert_eq!(written, 10);
         assert!(saved_path.is_file());
         assert!(std::fs::metadata(&saved_path).unwrap().len() > 500);
@@ -796,8 +657,52 @@ mod tests {
             count_c.fetch_add(1, Ordering::Relaxed);
         })
         .unwrap();
-        assert!(count.load(Ordering::Relaxed) >= 5, "expected decoded MP4 frames");
+        assert!(
+            count.load(Ordering::Relaxed) >= 5,
+            "expected decoded MP4 frames"
+        );
         let _ = std::fs::remove_file(&mp4_path);
+    }
+
+    #[test]
+    fn complete_sdk_packets_release_first_picture_and_handle_resolution_changes() {
+        let (tx, rx) = mpsc::channel();
+        let mut stream = StreamDecoder::new(Arc::new(move |frame| {
+            let _ = tx.send(frame);
+        }));
+        for (w, h) in [(160, 120), (320, 180), (160, 120)] {
+            let input = Command::new(find_ffmpeg().unwrap())
+                .args([
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("color=red:s={w}x{h}"),
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "libx264",
+                    "-tune",
+                    "zerolatency",
+                    "-f",
+                    "h264",
+                    "pipe:1",
+                ])
+                .output()
+                .unwrap();
+            assert!(input.status.success());
+            stream.push_packet(CODEC_H264, &input.stdout).unwrap();
+            let frame = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!((frame.width, frame.height), (w, h));
+            assert_eq!(frame.rgba.len(), w * h * 4);
+            assert!(frame
+                .rgba
+                .chunks_exact(4)
+                .all(|p| p[0] > 240 && p[1] < 16 && p[2] < 16 && p[3] == 255));
+        }
+        stream.stop_worker();
+        assert!(stream.worker.is_none());
     }
 
     #[test]
@@ -863,19 +768,19 @@ mod tests {
             let _ = tx.send(f);
         }));
 
-        // 1. Feed H.264 WITHOUT closing stdin -> must emit frames live before EOF!
+        // 1. Feed H.264 without closing the input -> must emit frames live before EOF!
         for chunk in h264.stdout.chunks(2048) {
-            dec.push_packet(CODEC_H264, chunk).unwrap();
+            dec.enqueue(CODEC_H264, chunk, true).unwrap();
         }
         let h264_frame = rx
             .recv_timeout(Duration::from_secs(5))
-            .expect("live H.264 StreamDecoder must emit frames before stdin EOF");
+            .expect("live H.264 StreamDecoder must emit frames before EOF");
         assert_eq!((h264_frame.width, h264_frame.height), (128, 96));
 
         // Switch SAME decoder mid-stream to HEVC (wait for 160x120 frame, skipping any
-        // residual 128x96 H.264 frame already queued before restart_ffmpeg stopped the worker)
+        // residual 128x96 H.264 frame already queued before start_worker stopped the worker)
         for chunk in hevc.stdout.chunks(2048) {
-            dec.push_packet(CODEC_HEVC, chunk).unwrap();
+            dec.enqueue(CODEC_HEVC, chunk, true).unwrap();
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut got_hevc = false;
@@ -903,7 +808,10 @@ mod tests {
             .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
             .unwrap();
         dec.push_packet(CODEC_MJPEG, &jpeg).unwrap();
-        assert!(dec.child.is_none(), "HEVC ffmpeg worker should be stopped on MJPEG switch");
+        assert!(
+            dec.worker.is_none(),
+            "HEVC decoder should be stopped on MJPEG switch"
+        );
         let mut got_mjpeg = false;
         while let Ok(f) = rx.try_recv() {
             if (f.width, f.height) == (32, 24) {
@@ -949,7 +857,11 @@ mod tests {
             })
             .unwrap();
         }
-        let (saved, written) = rec.close();
+        let (saved, written) = rec
+            .close()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
         assert_eq!(written, 12);
         assert!(saved.is_file());
 

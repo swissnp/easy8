@@ -1,10 +1,12 @@
 //! Channel One native desktop UI built with `eframe` / `egui`.
 
-use crate::decoder::{rotate_rgba, save_png_snapshot, DecodedFrame, Mp4Recorder};
+use crate::decoder::{rotate_rgba, save_png_snapshot, DecodedFrame};
 use crate::easylive::{load_countries, CloudAccount, Country, EasyLiveClient};
 use crate::layouts::{all_presets, make_rect_layout, resolve_layout, GridLayoutSpec};
+use crate::recorder::{Mp4Recorder, RecordingResult};
 use crate::session::{
-    spawn_source_session, SessionEvent, SessionHandle, SourceKind, SourceSpec, TransportMode,
+    spawn_source_session, AppEvent, SessionEvent, SessionHandle, SourceKind, SourceSpec,
+    TransportMode,
 };
 use crate::settings::{
     default_settings_path, load_settings, save_settings, AppSettings, SavedSource,
@@ -26,7 +28,10 @@ impl Drop for AJob {
 }
 use chrono::Local;
 use sha2::{Digest, Sha256};
+mod management;
+mod playback;
 mod tour;
+mod ui;
 mod views;
 
 fn id_key(id: &str) -> String {
@@ -71,14 +76,14 @@ use std::time::{Duration, Instant};
 
 const BG_DARK: Color32 = Color32::from_rgb(15, 20, 26);
 const BG_PANEL: Color32 = Color32::from_rgb(18, 25, 32);
-const BG_TILE: Color32 = Color32::from_rgb(8, 12, 16);
+const BG_TILE: Color32 = Color32::from_rgb(7, 10, 14);
 const BG_TILE_BAR: Color32 = Color32::from_rgb(19, 27, 35);
 const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 50, 62);
 const ACCENT_MINT: Color32 = Color32::from_rgb(133, 228, 193);
 const ACCENT_AMBER: Color32 = Color32::from_rgb(245, 197, 115);
 const ACCENT_RED: Color32 = Color32::from_rgb(225, 95, 105);
-const TEXT_MAIN: Color32 = Color32::from_rgb(235, 242, 248);
-const TEXT_MUTED: Color32 = Color32::from_rgb(142, 163, 181);
+const TEXT_MAIN: Color32 = Color32::from_rgb(239, 245, 250);
+const TEXT_MUTED: Color32 = Color32::from_rgb(143, 163, 181);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TileAssignment {
@@ -87,18 +92,57 @@ struct TileAssignment {
     stream: u8, // 1 = Substream, 0 = Mainstream
 }
 
+fn oriented(frame: &Arc<DecodedFrame>, angle: u16) -> Arc<DecodedFrame> {
+    if angle % 360 == 0 {
+        frame.clone()
+    } else {
+        Arc::new(rotate_rgba(frame, angle))
+    }
+}
+
 struct TileState {
     assignment: Option<TileAssignment>,
     auto: bool,
     started: Instant,
     last_hover: Option<Instant>,
+    frame_times: std::collections::VecDeque<Instant>,
     area: f32,
     rotation_deg: u16, // 0, 90, 180, 270
     texture: Option<TextureHandle>,
-    last_frame: Option<DecodedFrame>,
+    last_frame: Option<Arc<DecodedFrame>>,
     frame_size: (usize, usize),
     recorder: Option<Mp4Recorder>,
     last_frame_at: Option<Instant>,
+}
+
+impl TileState {
+    fn stop_recording(&mut self, pending: &mut Vec<mpsc::Receiver<RecordingResult>>) {
+        if let Some(rec) = self.recorder.take() {
+            pending.push(rec.close());
+        }
+    }
+
+    fn release_video(&mut self, pending: &mut Vec<mpsc::Receiver<RecordingResult>>) {
+        self.stop_recording(pending);
+        self.last_frame_at = None;
+        self.last_frame = None;
+        self.frame_times.clear();
+        self.texture = None;
+        self.frame_size = (0, 0);
+    }
+
+    fn upload(&mut self, idx: usize, ctx: &egui::Context) {
+        let Some(frame) = &self.last_frame else {
+            return;
+        };
+        let image = ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
+        if let Some(texture) = &mut self.texture {
+            texture.set(image, TextureOptions::LINEAR);
+        } else {
+            self.texture =
+                Some(ctx.load_texture(format!("tile_{idx}"), image, TextureOptions::LINEAR));
+        }
+    }
 }
 
 impl Default for TileState {
@@ -108,6 +152,7 @@ impl Default for TileState {
             auto: true,
             started: Instant::now(),
             last_hover: None,
+            frame_times: Default::default(),
             area: 0.0,
             rotation_deg: 0,
             texture: None,
@@ -208,13 +253,20 @@ pub struct ChannelOneApp {
     accounts: Vec<CloudAccount>,
     sources: Vec<SourceSpec>,
     selected_source_id: Option<String>,
+    selected_channel: Option<u16>,
+    source_filter: String,
+    last_page: Option<(String, usize)>,
+    restore_tx: mpsc::Sender<(String, Option<vault::Saved>)>,
     sessions: HashMap<String, SessionHandle>,
     source_status: HashMap<String, String>,
     source_transport: HashMap<String, TransportMode>,
 
     // Async event bus from all session threads
-    events_tx: mpsc::Sender<SessionEvent>,
-    events_rx: mpsc::Receiver<SessionEvent>,
+    events_tx: mpsc::Sender<AppEvent>,
+    events_rx: mpsc::Receiver<AppEvent>,
+    finalizing: Vec<mpsc::Receiver<RecordingResult>>,
+    recording_errors: Vec<String>,
+    closing: bool,
 
     // Auto-Rotate Patrol Tour
     tour_active: bool,
@@ -227,12 +279,16 @@ pub struct ChannelOneApp {
     a_jobs: HashMap<String, AJob>,
     a_recover_after: HashMap<String, Instant>,
     failed_restores: HashSet<String>,
-    warm: HashMap<Camera, (u8, Option<(Instant, DecodedFrame)>)>,
+    standby: HashMap<Camera, playback::Standby>,
+    last_maintenance: Instant,
+    warm: HashMap<Camera, (u8, Option<(Instant, Arc<DecodedFrame>)>)>,
     skipped: HashMap<Camera, Instant>,
     main_failed: HashMap<Camera, Instant>,
     quality_dirty: bool,
     last_motion: Instant,
     tour_cursor: Option<Camera>,
+    tour_sources: HashSet<String>,
+    management: management::Tools,
 
     // Global banner / toast message
     banner: String,
@@ -272,7 +328,14 @@ impl ChannelOneApp {
     }
 
     fn from_settings(ctx: &egui::Context, settings_path: PathBuf) -> Self {
-        let settings = load_settings(&settings_path);
+        let mut settings = if crate::demo::capture_path().is_some() {
+            AppSettings::default()
+        } else {
+            load_settings(&settings_path)
+        };
+        if crate::demo::enabled() {
+            crate::demo::populate(&mut settings);
+        }
         let layout = resolve_layout(&settings.layout);
         let mut tiles = Vec::new();
         tiles.resize_with(layout.count().max(25), TileState::default);
@@ -317,20 +380,7 @@ impl ChannelOneApp {
             .filter(|k| k.len() == 64 && k.bytes().all(|c| c.is_ascii_hexdigit()))
             .cloned()
         {
-            let tx = restore_tx.clone();
-            let ctx = ctx.clone();
-            thread::spawn(move || {
-                let result = vault::load(&id).and_then(|mut entry| {
-                    let a = &mut entry.account;
-                    if !a.authenticated() || account_key(&a) != id {
-                        return None;
-                    }
-                    a.devices = EasyLiveClient::default().list_devices(&a).ok()?;
-                    Some(entry)
-                });
-                let _ = tx.send((id, result));
-                ctx.request_repaint();
-            });
+            Self::restore_session(&restore_tx, id, ctx);
         }
         let mut app = Self {
             view_name: String::new(),
@@ -339,12 +389,16 @@ impl ChannelOneApp {
             a_jobs: HashMap::new(),
             a_recover_after: HashMap::new(),
             failed_restores: HashSet::new(),
+            standby: HashMap::new(),
+            last_maintenance: Instant::now(),
             warm: HashMap::new(),
             skipped: HashMap::new(),
             main_failed: HashMap::new(),
             quality_dirty: false,
             last_motion: Instant::now(),
             tour_cursor: None,
+            tour_sources: HashSet::new(),
+            management: management::Tools::default(),
             settings_path,
             settings,
             layout,
@@ -356,15 +410,23 @@ impl ChannelOneApp {
             accounts: Vec::new(),
             sources,
             selected_source_id: None,
+            selected_channel: None,
+            source_filter: String::new(),
+            last_page: None,
+            restore_tx,
             sessions: HashMap::new(),
             source_status: HashMap::new(),
             source_transport: HashMap::new(),
             events_tx,
             events_rx,
+            finalizing: Vec::new(),
+            recording_errors: Vec::new(),
+            closing: false,
             tour_active: false,
             tour_page: 0,
             tour_last_tick: Instant::now(),
-            banner: "Ready — Sign in to EasyLive or add a LAN / RTSP recorder.".into(),
+            banner: "Select a tile, then choose a channel. Double-click a stream to maximize it."
+                .into(),
             banner_is_error: false,
             easylive_modal: EasyLiveLoginModal::new(),
             add_source_modal: AddSourceModal::default(),
@@ -374,12 +436,42 @@ impl ChannelOneApp {
                 rows: 3,
             },
         };
+        if let Some(key) = app
+            .settings
+            .standalone_a
+            .clone()
+            .filter(|key| management::standalone(key))
+        {
+            app.management.standalone = Some(key.clone());
+            app.sync_a(key, None, false, ctx);
+        }
         app.ensure_tile_pool();
         app.ensure_colors();
         if let Some(view) = app.settings.last_grid.clone() {
             app.load_view(view, true, ctx);
         }
         app
+    }
+
+    fn restore_session(
+        restore_tx: &mpsc::Sender<(String, Option<vault::Saved>)>,
+        id: String,
+        ctx: &egui::Context,
+    ) {
+        let tx = restore_tx.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = vault::load(&id).and_then(|mut entry| {
+                let a = &mut entry.account;
+                if !a.authenticated() || account_key(&a) != id {
+                    return None;
+                }
+                a.devices = EasyLiveClient::default().list_devices(&a).ok()?;
+                Some(entry)
+            });
+            let _ = tx.send((id, result));
+            ctx.request_repaint();
+        });
     }
 
     fn ensure_tile_pool(&mut self) {
@@ -398,6 +490,10 @@ impl ChannelOneApp {
     }
 
     fn save_current_settings(&mut self) {
+        if crate::demo::enabled() && crate::demo::capture_path().is_some() {
+            return;
+        }
+        self.collect_pacing();
         self.ensure_colors();
         self.settings.last_grid = Some(self.capture_view());
         self.settings.layout = self.layout.key.clone();
@@ -432,6 +528,9 @@ impl ChannelOneApp {
     fn set_layout(&mut self, spec: GridLayoutSpec) {
         self.warm.clear();
         self.layout = spec;
+        for tile in self.tiles.iter_mut().skip(self.layout.count()) {
+            tile.release_video(&mut self.finalizing);
+        }
         self.maximized_tile = None;
         self.ensure_tile_pool();
         self.sync_active_session_channels();
@@ -441,7 +540,11 @@ impl ChannelOneApp {
     fn desired_channels_for_source(&self, source_id: &str) -> Vec<(u16, u8)> {
         let visible_count = self.layout.count();
         let mut out: Vec<(u16, u8)> = Vec::new();
-        for idx in 0..visible_count {
+        let first = self.maximized_tile.filter(|&i| i < visible_count);
+        for idx in first
+            .into_iter()
+            .chain((0..visible_count).filter(|i| Some(*i) != first))
+        {
             if let Some(a) = &self.tiles[idx].assignment {
                 if a.source_id == source_id {
                     if let Some((_, stream)) = out.iter_mut().find(|(ch, _)| *ch == a.channel) {
@@ -452,16 +555,23 @@ impl ChannelOneApp {
                 }
             }
         }
+        let foreground = out.len();
         for ((sid, ch), (st, _)) in &self.warm {
             if sid == source_id && !out.iter().any(|(c, _)| c == ch) {
                 out.push((*ch, *st));
             }
         }
-        out.sort_unstable();
+        out[foreground..].sort_unstable();
+        for ((sid, ch), saved) in &self.standby {
+            if sid == source_id && !out.iter().any(|(c, _)| c == ch) {
+                out.push((*ch, saved.stream));
+            }
+        }
         out
     }
 
     fn sync_active_session_channels(&mut self) {
+        self.trim_standby();
         let ids: Vec<String> = self.sessions.keys().cloned().collect();
         for sid in ids {
             let channels = self.desired_channels_for_source(&sid);
@@ -509,18 +619,22 @@ impl ChannelOneApp {
     }
 
     fn disconnect_source(&mut self, source_id: &str) {
+        self.standby.retain(|(id, _), _| id != source_id);
+        self.warm.retain(|(id, _), _| id != source_id);
         if let Some(mut handle) = self.sessions.remove(source_id) {
-            if let Some(client) = self
-                .sources
-                .iter()
-                .find(|s| s.source_id == source_id)
-                .and_then(|s| s.a_client.as_ref())
-            {
-                client.switching();
-            }
+            self.guard_switch(source_id);
             handle.request_stop();
             // A network or FFmpeg shutdown should not stall a page change.
             thread::spawn(move || handle.stop());
+        }
+        for tile in &mut self.tiles {
+            if tile
+                .assignment
+                .as_ref()
+                .is_some_and(|a| a.source_id == source_id)
+            {
+                tile.release_video(&mut self.finalizing);
+            }
         }
         self.source_transport.remove(source_id);
         self.source_status
@@ -532,7 +646,12 @@ impl ChannelOneApp {
         for sid in ids {
             self.disconnect_source(&sid);
         }
+        for tile in &mut self.tiles {
+            tile.release_video(&mut self.finalizing);
+        }
         self.tour_active = false;
+        self.tour_sources.clear();
+        self.standby.clear();
         self.warm.clear();
         self.skipped.clear();
         self.main_failed.clear();
@@ -554,7 +673,9 @@ impl ChannelOneApp {
         if tile_idx >= self.tiles.len() {
             return;
         }
+        self.park_camera(tile_idx);
         self.set_tile_camera(tile_idx, source_id, channel, stream);
+        self.restore_preview(tile_idx, ctx);
         self.sync_active_session_channels();
         if !self.sessions.contains_key(source_id) {
             self.ensure_source_connected(source_id, ctx);
@@ -563,13 +684,8 @@ impl ChannelOneApp {
 
     fn set_tile_camera(&mut self, tile_idx: usize, source_id: &str, channel: u16, stream: u8) {
         // Close any active recorder on this tile when switching camera
-        if let Some(rec) = self.tiles[tile_idx].recorder.take() {
-            let (p, n) = rec.close();
-            self.banner = format!("Saved recording ({n} frames): {}", p.display());
-            self.banner_is_error = false;
-        }
+        self.tiles[tile_idx].stop_recording(&mut self.finalizing);
         self.pending.remove(&tile_idx);
-        self.warm.remove(&(source_id.to_owned(), channel));
         let tile = &mut self.tiles[tile_idx];
         tile.started = Instant::now();
         tile.last_frame_at = None;
@@ -590,6 +706,10 @@ impl ChannelOneApp {
     }
 
     fn fill_grid_from_source(&mut self, source_id: &str, ctx: &egui::Context) {
+        self.fill_page(source_id, 0, true, ctx)
+    }
+
+    fn fill_page(&mut self, source_id: &str, offset: usize, connect: bool, ctx: &egui::Context) {
         let Some(spec) = self
             .sources
             .iter()
@@ -599,22 +719,31 @@ impl ChannelOneApp {
             return;
         };
         let n = self.layout.count();
+        let offset = if offset < spec.channels.len() {
+            offset
+        } else {
+            0
+        };
+        self.last_page = Some((source_id.into(), offset));
         let stream = self.settings.default_stream;
         for idx in 0..n {
-            if let Some(&(ch, _)) = spec.channels.get(idx) {
+            self.park_camera(idx);
+            if let Some(&(ch, _)) = spec.channels.get(offset + idx) {
                 self.set_tile_camera(idx, source_id, ch, stream);
+                self.restore_preview(idx, ctx);
             } else {
                 self.reset_tile(idx);
             }
         }
         // Publish only the completed grid, never a mix of the two pages.
         self.sync_active_session_channels();
-        if !spec.channels.is_empty() && !self.sessions.contains_key(source_id) {
+        if connect && !spec.channels.is_empty() && !self.sessions.contains_key(source_id) {
             self.ensure_source_connected(source_id, ctx);
         }
     }
 
     fn clear_tile(&mut self, idx: usize) {
+        self.standby.clear();
         self.reset_tile(idx);
         self.sync_active_session_channels();
     }
@@ -623,11 +752,7 @@ impl ChannelOneApp {
         if idx >= self.tiles.len() {
             return;
         }
-        if let Some(rec) = self.tiles[idx].recorder.take() {
-            let (p, n) = rec.close();
-            self.banner = format!("Saved recording ({n} frames): {}", p.display());
-            self.banner_is_error = false;
-        }
+        self.tiles[idx].stop_recording(&mut self.finalizing);
         self.pending.remove(&idx);
         self.tiles[idx].last_frame_at = None;
         self.tiles[idx].assignment = None;
@@ -686,6 +811,7 @@ impl ChannelOneApp {
             .settings
             .remembered
             .iter()
+            .chain(self.settings.standalone_a.iter())
             .find(|k| sid.starts_with(&format!("el-{k}-a-")))
             .cloned()
         else {
@@ -716,11 +842,14 @@ impl ChannelOneApp {
                 cancelled: cancelled.clone(),
             },
         );
-        self.banner = "V3 connected. Syncing P2P(A)…".into();
+        self.banner = "Syncing P2P(A)…".into();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let result = login
                 .or_else(|| {
+                    if management::standalone(&key) {
+                        return vault::load_a(&key);
+                    }
                     vault::load(&key)
                         .filter(|saved| account_key(&saved.account) == key)?
                         .p2pa
@@ -735,6 +864,7 @@ impl ChannelOneApp {
     }
 
     fn remove_a(&mut self, key: &str) {
+        self.collect_pacing();
         // Cancel an in-flight login and invalidate any queued completion.
         self.a_jobs.remove(key);
         let prefix = format!("el-{key}-a-");
@@ -762,25 +892,36 @@ impl ChannelOneApp {
             false
         });
         for (key, save, result) in finished {
-            let Some(account) = self.accounts.iter().find(|a| account_key(a) == key) else {
+            let account = self.accounts.iter().find(|a| account_key(a) == key);
+            let standalone = self.management.standalone.as_ref() == Some(&key);
+            if account.is_none() && !standalone {
                 continue;
-            };
+            }
             let (client, login) = match result {
                 Err(error) => {
-                    self.banner = format!("V3 connected. {error}");
+                    if standalone && self.settings.standalone_a.is_none() {
+                        self.management.standalone = None;
+                    }
+                    self.banner = error;
                     self.banner_is_error = true;
                     continue;
                 }
                 Ok(value) => value,
             };
-            let warn = save
-                && self.settings.remembered.contains(&key)
-                && !vault::save(&key, account, Some(&login));
-            self.banner = format!(
-                "Synced {} V3 and {} P2P(A) recorders.",
-                account.devices.len(),
-                client.devices.len()
-            );
+            let warn = if let Some(account) = account {
+                save && self.settings.remembered.contains(&key)
+                    && !vault::save(&key, account, Some(&login))
+            } else if save {
+                let saved = vault::save_a(&key, &login);
+                if saved {
+                    self.settings.standalone_a = Some(key.clone());
+                    self.save_current_settings();
+                }
+                !saved
+            } else {
+                false
+            };
+            self.banner = format!("Synced {} P2P(A) recorders.", client.devices.len());
             if warn {
                 self.banner
                     .push_str(" Could not save A in Credential Manager.");
@@ -797,8 +938,16 @@ impl ChannelOneApp {
                 .collect();
             self.remove_a(&key);
             for dev in &client.devices {
+                let source_id = format!("el-{key}-a-{}", id_key(&dev.id));
+                dev.restore(
+                    self.settings
+                        .recorder_pacing
+                        .get(&id_key(&source_id))
+                        .copied()
+                        .unwrap_or_default(),
+                );
                 self.sources.push(SourceSpec {
-                    source_id: format!("el-{key}-a-{}", id_key(&dev.id)),
+                    source_id,
                     name: dev.name.clone(),
                     kind: SourceKind::P2pa,
                     host: String::new(),
@@ -828,6 +977,7 @@ impl ChannelOneApp {
     }
 
     fn drain_events(&mut self, ctx: &egui::Context) {
+        self.finish_refresh(ctx);
         while let Ok((key, result)) = self.restore_rx.try_recv() {
             if !self.settings.remembered.contains(&key)
                 || self.accounts.iter().any(|old| account_key(old) == key)
@@ -895,10 +1045,33 @@ impl ChannelOneApp {
             }
         }
 
-        // Drain session events (bounded per UI frame for smoothness)
-        for _ in 0..128 {
+        // Record every decoded frame but only upload the newest frame for each visible tile.
+        let mut repaint = HashSet::new();
+        for n in 0..128 {
+            // Further work may already be queued even if every new frame
+            // came from a retired session and no more callbacks are due.
+            if n == 127 {
+                ctx.request_repaint();
+            }
             let Ok(ev) = self.events_rx.try_recv() else {
                 break;
+            };
+            let ev = match ev {
+                AppEvent::Probe(text) => {
+                    self.banner = text;
+                    self.banner_is_error = false;
+                    continue;
+                }
+                AppEvent::Playback(token, event) => {
+                    if !self
+                        .sessions
+                        .get(event.source())
+                        .is_some_and(|h| h.owns(&token))
+                    {
+                        continue;
+                    }
+                    event
+                }
             };
             match ev {
                 SessionEvent::Status { source_id, text } => {
@@ -936,12 +1109,30 @@ impl ChannelOneApp {
                     source_id,
                     channel,
                     frame,
+                    delivery,
                 } => {
-                    if let Some((_, preview)) = self.warm.get_mut(&(source_id.clone(), channel)) {
-                        *preview = Some((Instant::now(), frame));
+                    if delivery.as_ref().is_some_and(|d| !d.valid()) {
                         continue;
                     }
+                    let decoded = delivery.as_ref().map_or_else(Instant::now, |d| d.decoded);
+                    if !self.sessions.contains_key(&source_id) {
+                        continue;
+                    }
+                    let frame = Arc::new(frame);
                     let visible = self.layout.count();
+                    if !self.tiles.iter().take(visible).any(|t| {
+                        t.assignment
+                            .as_ref()
+                            .is_some_and(|a| a.source_id == source_id && a.channel == channel)
+                    }) {
+                        let key = (source_id, channel);
+                        if let Some(saved) = self.standby.get_mut(&key) {
+                            saved.preview = (decoded, frame);
+                        } else if let Some((_, preview)) = self.warm.get_mut(&key) {
+                            *preview = Some((decoded, frame));
+                        }
+                        continue;
+                    }
                     for idx in 0..visible {
                         let matches = self.tiles[idx]
                             .assignment
@@ -951,31 +1142,47 @@ impl ChannelOneApp {
                         if !matches {
                             continue;
                         }
-                        let rotated = rotate_rgba(&frame, self.tiles[idx].rotation_deg);
-                        if let Some(rec) = &self.tiles[idx].recorder {
-                            let _ = rec.write_frame(&rotated);
+                        let tile = &mut self.tiles[idx];
+                        if let Some(rec) = &tile.recorder {
+                            if rec
+                                .enqueue(frame.clone(), decoded, tile.rotation_deg)
+                                .is_err()
+                            {
+                                // The worker returns the full failure on its result channel.
+                                tile.stop_recording(&mut self.finalizing);
+                            }
                         }
-                        let color_img = ColorImage::from_rgba_unmultiplied(
-                            [rotated.width, rotated.height],
-                            &rotated.rgba,
-                        );
-                        let tex_name = format!("tile_{idx}");
-                        if let Some(tex) = &mut self.tiles[idx].texture {
-                            tex.set(color_img, TextureOptions::LINEAR);
-                        } else {
-                            self.tiles[idx].texture =
-                                Some(ctx.load_texture(tex_name, color_img, TextureOptions::LINEAR));
+                        repaint.insert(idx);
+                        tile.frame_size = (frame.width, frame.height);
+                        tile.last_frame = Some(frame.clone());
+                        let now = decoded;
+                        let tile = &mut self.tiles[idx];
+                        if tile.last_frame_at.is_none() {
+                            tile.frame_times.clear();
                         }
-                        self.tiles[idx].frame_size = (rotated.width, rotated.height);
-                        self.tiles[idx].last_frame = Some(rotated);
-                        self.tiles[idx].last_frame_at = Some(Instant::now());
+                        if tile.frame_times.len() >= 30 {
+                            tile.frame_times.pop_front();
+                        }
+                        tile.frame_times.push_back(now);
+                        tile.last_frame_at = Some(now);
                     }
                 }
                 SessionEvent::Stopped { source_id, message } => {
                     if message == "Disconnected." {
                         continue;
                     }
+                    self.standby.retain(|(id, _), _| id != &source_id);
+                    self.warm.retain(|(id, _), _| id != &source_id);
                     self.sessions.remove(&source_id);
+                    for tile in &mut self.tiles {
+                        if tile
+                            .assignment
+                            .as_ref()
+                            .is_some_and(|a| a.source_id == source_id)
+                        {
+                            tile.release_video(&mut self.finalizing);
+                        }
+                    }
                     self.source_transport.remove(&source_id);
                     self.source_status.insert(source_id, message.clone());
                     if message != "Disconnected." {
@@ -983,6 +1190,13 @@ impl ChannelOneApp {
                         self.banner_is_error = true;
                     }
                 }
+            }
+        }
+        for idx in repaint {
+            if self.maximized_tile.is_none_or(|m| m == idx) {
+                self.tiles[idx].upload(idx, ctx);
+            } else {
+                self.tiles[idx].texture = None;
             }
         }
     }
@@ -1031,13 +1245,8 @@ impl ChannelOneApp {
             self.banner_is_error = true;
             return;
         };
-        let ts = Local::now().format("%Y%m%d_%H%M%S");
-        let ch = self.tiles[tile_idx]
-            .assignment
-            .as_ref()
-            .map(|a| a.channel)
-            .unwrap_or(1);
-        let path = Self::snapshot_dir().join(format!("ch{ch:02}_{ts}.png"));
+        let path = Self::snapshot_dir().join(self.capture_name(tile_idx, "png"));
+        let frame = oriented(&frame, self.tiles[tile_idx].rotation_deg);
         match save_png_snapshot(&frame, &path) {
             Ok(()) => {
                 self.banner = format!("Snapshot saved: {}", path.display());
@@ -1050,565 +1259,223 @@ impl ChannelOneApp {
         }
     }
 
+    fn poll_recordings(&mut self) {
+        let mut completed = Vec::new();
+        for tile in &mut self.tiles {
+            if let Some(result) = tile.recorder.as_ref().and_then(Mp4Recorder::try_result) {
+                tile.recorder.take();
+                completed.push(result);
+            }
+        }
+        self.finalizing.retain(|rx| {
+            match rx.try_recv() {
+                Ok(result) => completed.push(result),
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    completed.push(Err("Recording worker stopped unexpectedly.".into()))
+                }
+            }
+            false
+        });
+        for result in completed {
+            match result {
+                Ok((path, count)) => {
+                    self.banner = format!("Saved {count} frames to {}", path.display());
+                    self.banner_is_error = false;
+                }
+                Err(error) => {
+                    self.banner = format!("Recording failed · {error}");
+                    self.banner_is_error = true;
+                    self.recording_errors.push(error);
+                }
+            }
+        }
+    }
+
+    fn finish_recordings(&mut self, ctx: &egui::Context) {
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        if requested
+            && (!self.finalizing.is_empty()
+                || !self.recording_errors.is_empty()
+                || self.tiles.iter().any(|t| t.recorder.is_some()))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = true;
+            for tile in &mut self.tiles {
+                tile.stop_recording(&mut self.finalizing);
+            }
+        }
+        if !self.recording_errors.is_empty() {
+            egui::Window::new("Recording failed")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    for error in &self.recording_errors {
+                        ui.label(error);
+                    }
+                    if ui.button("Dismiss").clicked() {
+                        self.recording_errors.clear();
+                    }
+                });
+        }
+        if self.closing {
+            if self.finalizing.is_empty() && self.recording_errors.is_empty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.banner = "Finishing recordings before closing…".into();
+            }
+        }
+        if !self.finalizing.is_empty() || self.tiles.iter().any(|t| t.recorder.is_some()) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
     fn toggle_recording(&mut self, tile_idx: usize) {
         if tile_idx >= self.tiles.len() {
             return;
         }
-        if let Some(rec) = self.tiles[tile_idx].recorder.take() {
-            let (p, n) = rec.close();
-            self.banner = format!("Recording saved ({n} frames): {}", p.display());
+        if self.tiles[tile_idx].recorder.is_some() {
+            self.tiles[tile_idx].stop_recording(&mut self.finalizing);
+            self.banner = "Finishing MP4…".into();
             self.banner_is_error = false;
             return;
         }
-        let ts = Local::now().format("%Y%m%d_%H%M%S");
-        let ch = self.tiles[tile_idx]
-            .assignment
-            .as_ref()
-            .map(|a| a.channel)
-            .unwrap_or(1);
-        let path = Self::recording_dir().join(format!("ch{ch:02}_{ts}.mp4"));
-        self.tiles[tile_idx].recorder = Some(Mp4Recorder::new(path.clone()));
-        self.banner = format!("Recording MP4 to {}…", path.display());
+        if self.closing {
+            return;
+        }
+        if self.tiles[tile_idx].assignment.is_none() {
+            self.banner = "Assign a channel to the selected tile before recording.".into();
+            self.banner_is_error = true;
+            return;
+        }
+        let path = Self::recording_dir().join(self.capture_name(tile_idx, "mp4"));
+        let recorder = Mp4Recorder::new(path);
+        self.banner = format!("Recording MP4 to {}…", recorder.path.display());
+        self.tiles[tile_idx].recorder = Some(recorder);
         self.banner_is_error = false;
     }
 
-    fn render_top_bar(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
-            return;
+    fn account_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.account_tools(ui, ctx);
+        if !self.failed_restores.is_empty() && ui.button("Retry saved sign-ins").clicked() {
+            for id in self.failed_restores.drain() {
+                Self::restore_session(&self.restore_tx, id, ctx);
+            }
+            self.banner = "Restoring saved sign-ins…".into();
+            self.banner_is_error = false;
         }
-        egui::TopBottomPanel::top("top_bar")
-            .frame(
-                Frame::new()
-                    .fill(BG_PANEL)
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("Channel One")
-                            .size(18.0)
-                            .strong()
-                            .color(TEXT_MAIN),
-                    );
-
-                    // Transport badge
-                    let (badge_txt, badge_bg, badge_fg) = match self.aggregate_transport() {
-                        TransportMode::Direct => {
-                            ("DIRECT", Color32::from_rgb(22, 46, 40), ACCENT_MINT)
-                        }
-                        TransportMode::Relay => {
-                            ("RELAY", Color32::from_rgb(54, 40, 20), ACCENT_AMBER)
-                        }
-                        TransportMode::None => ("IDLE", Color32::from_rgb(28, 36, 46), TEXT_MUTED),
-                    };
-                    Frame::new()
-                        .fill(badge_bg)
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(badge_txt).size(11.0).strong().color(badge_fg));
-                        });
-
-                    ui.separator();
-
-                    // Layout selector
-                    ui.label(RichText::new("Grid:").color(TEXT_MUTED));
-                    let presets = all_presets();
-                    let current_label = self.layout.label.clone();
-                    egui::ComboBox::from_id_salt("grid_layout_combo")
-                        .selected_text(current_label)
-                        .width(155.0)
-                        .show_ui(ui, |ui| {
-                            for p in presets {
-                                if ui
-                                    .selectable_label(self.layout.key == p.key, &p.label)
-                                    .clicked()
-                                {
-                                    self.set_layout(p);
-                                }
-                            }
-                            ui.separator();
-                            if ui.button("Custom Cols × Rows…").clicked() {
-                                self.custom_grid_modal.cols = self.layout.cols;
-                                self.custom_grid_modal.rows = self.layout.rows;
-                                self.custom_grid_modal.open = true;
-                            }
-                        });
-
-                    self.views_menu(ui, ctx);
-                    let quality = if self.settings.auto_quality {
-                        "Auto quality"
-                    } else if self.settings.default_stream == 0 {
-                        "Mainstream"
-                    } else {
-                        "Substream"
-                    };
-                    egui::ComboBox::from_id_salt("quality")
-                        .selected_text(quality)
-                        .show_ui(ui, |ui| {
-                            for (label, auto, stream) in [
-                                ("Auto quality", true, 1),
-                                ("Mainstream", false, 0),
-                                ("Substream", false, 1),
-                            ] {
-                                if ui.selectable_label(quality == label, label).clicked() {
-                                    self.settings.auto_quality = auto;
-                                    self.settings.default_stream = stream;
-                                    self.update_quality(true);
-                                    self.save_current_settings();
-                                }
-                            }
-                        });
-                    if ui
-                        .selectable_label(
-                            self.settings.fill,
-                            if self.settings.fill { "Fill" } else { "Fit" },
-                        )
-                        .on_hover_text("Toggle Fit / Fill")
-                        .clicked()
-                    {
-                        self.settings.fill = !self.settings.fill;
-                        self.save_current_settings();
-                    }
-                    ui.separator();
-
-                    // Auto-Rotate Patrol Tour controls
-                    let tour_btn_text = if self.tour_active {
-                        "⏹ Stop Tour"
-                    } else {
-                        "▶ Auto-Rotate"
-                    };
-                    if ui
-                        .selectable_label(self.tour_active, RichText::new(tour_btn_text).strong())
-                        .clicked()
-                    {
-                        self.tour_active = !self.tour_active;
-                        if self.tour_active {
-                            self.apply_tour_page(self.tour_page, ctx);
-                        } else {
-                            self.stop_tour();
-                        }
-                    }
-                    ui.menu_button("Rotation", |ui| {
-                        let mut changed = ui
-                            .checkbox(&mut self.settings.skip_inactive, "Skip inactive cameras")
-                            .changed();
-                        changed |= ui
-                            .checkbox(&mut self.settings.always_fill, "Always fill grid")
-                            .changed();
-                        let prefetch_changed = ui
-                            .checkbox(&mut self.settings.prefetch, "Prefetch next page")
-                            .changed();
-                        if changed || prefetch_changed {
-                            self.warm.clear();
-                            if changed {
-                                self.skipped.clear();
-                                self.main_failed.clear();
-                                if self.tour_active {
-                                    self.apply_tour_page(self.tour_page, ctx);
-                                }
-                            }
-                            self.sync_active_session_channels();
-                            self.save_current_settings();
-                        }
-                    });
-
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut self.settings.rotate_interval)
-                                .range(3..=300)
-                                .suffix("s")
-                                .speed(1),
-                        )
-                        .changed()
-                    {
-                        self.warm.clear();
-                        self.sync_active_session_channels();
-                        self.save_current_settings();
-                    }
-
-                    egui::ComboBox::from_id_salt("tour_scope_combo")
-                        .selected_text(if self.settings.rotate_scope == "selected" {
-                            "Selected Src"
-                        } else {
-                            "All Sources"
-                        })
-                        .width(96.0)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    self.settings.rotate_scope == "all",
-                                    "All Sources",
-                                )
-                                .clicked()
-                            {
-                                self.settings.rotate_scope = "all".into();
-                                if self.tour_active {
-                                    self.apply_tour_page(0, ctx);
-                                }
-                                self.save_current_settings();
-                            }
-                            if ui
-                                .selectable_label(
-                                    self.settings.rotate_scope == "selected",
-                                    "Selected Src",
-                                )
-                                .clicked()
-                            {
-                                self.settings.rotate_scope = "selected".into();
-                                if self.tour_active {
-                                    self.apply_tour_page(0, ctx);
-                                }
-                                self.save_current_settings();
-                            }
-                        });
-
-                    let pages = self.tour_total_pages();
-                    if ui.small_button("◀").clicked() {
-                        let prev = if self.tour_page == 0 {
-                            pages.saturating_sub(1)
-                        } else {
-                            self.tour_page - 1
-                        };
-                        self.apply_tour_page(prev, ctx);
-                    }
-                    ui.label(
-                        RichText::new(format!("{}/{pages}", (self.tour_page % pages) + 1))
-                            .size(11.0)
-                            .color(TEXT_MUTED),
-                    );
-                    if ui.small_button("▶").clicked() {
-                        self.apply_tour_page(self.tour_page + 1, ctx);
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .button(if self.fullscreen {
-                                "Exit Full"
-                            } else {
-                                "Fullscreen"
-                            })
-                            .clicked()
-                        {
-                            self.fullscreen = !self.fullscreen;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                self.fullscreen,
-                            ));
-                        }
-                        if ui
-                            .button(if self.show_sidebar {
-                                "Hide Sources"
-                            } else {
-                                "Show Sources"
-                            })
-                            .clicked()
-                        {
-                            self.show_sidebar = !self.show_sidebar;
-                        }
-                    });
-                });
-            });
-    }
-
-    fn render_sidebar(&mut self, ctx: &egui::Context) {
-        if !self.show_sidebar || self.fullscreen {
-            return;
+        if !self.failed_restores.is_empty() && ui.button("Forget unavailable sign-ins").clicked() {
+            let mut deleted = true;
+            for key in self.failed_restores.drain() {
+                self.settings.remembered.retain(|k| *k != key);
+                deleted &= vault::delete(&key);
+            }
+            self.save_current_settings();
+            self.banner = if deleted {
+                "Forgot unavailable sign-ins."
+            } else {
+                "Check Credential Manager for remaining ChannelOne entries."
+            }
+            .into();
+            self.banner_is_error = !deleted;
         }
-        egui::SidePanel::left("sources_sidebar")
-            .default_width(270.0)
-            .min_width(220.0)
-            .max_width(380.0)
-            .frame(
-                Frame::new()
-                    .fill(BG_PANEL)
-                    .inner_margin(Margin::same(10))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new("+ EasyLive").color(ACCENT_MINT).strong())
-                        .clicked()
-                    {
-                        self.easylive_modal.open = true;
-                        self.easylive_modal.error.clear();
-                    }
-                    if ui.button("+ LAN / RTSP").clicked() {
-                        self.add_source_modal.open = true;
-                        self.add_source_modal.error.clear();
-                    }
-                });
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.small_button("Disconnect All").clicked() {
-                        self.disconnect_all();
-                    }
-                    if ui
-                        .checkbox(&mut self.settings.auto_reconnect, "Auto-reconnect")
-                        .changed()
-                    {
-                        self.save_current_settings();
-                    }
-                });
-                if ui
-                    .checkbox(
-                        &mut self.settings.allow_relay,
-                        "Allow V3 cloud relay fallback",
-                    )
-                    .changed()
-                {
-                    self.save_current_settings();
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.rotate_pause_maximized,
-                        "Pause tour while maximized",
-                    )
-                    .changed()
-                {
-                    self.save_current_settings();
-                }
-
-                ui.separator();
-
-                if !self.failed_restores.is_empty()
-                    && ui.button("Forget unavailable sign-ins").clicked()
-                {
-                    let mut deleted = true;
-                    for key in self.failed_restores.drain() {
-                        self.settings.remembered.retain(|k| *k != key);
-                        deleted &= vault::delete(&key);
-                    }
-                    self.save_current_settings();
-                    self.banner = if deleted {
-                        "Forgot unavailable sign-ins."
-                    } else {
-                        "Check Credential Manager for remaining ChannelOne entries."
-                    }
-                    .into();
-                    self.banner_is_error = !deleted;
-                }
-                // Signed-in EasyLive accounts
-                if !self.accounts.is_empty() {
-                    ui.label(
-                        RichText::new("EasyLive Accounts")
-                            .strong()
-                            .color(TEXT_MUTED),
-                    );
-                    let mut signout_idx = None;
+        // Signed-in EasyLive accounts
+        if !self.accounts.is_empty() {
+            let mut signout_idx = None;
+            ui.menu_button(
+                format!("EasyLive accounts ({})", self.accounts.len()),
+                |ui| {
                     for (idx, acct) in self.accounts.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{} ({})", acct.account, acct.country.abbr))
-                                    .size(12.0),
+                                    .size(12.),
                             );
-                            if ui.small_button("Sign Out").clicked() {
+                            if ui.small_button("Sign out").clicked() {
                                 signout_idx = Some(idx);
+                                ui.close_menu();
                             }
                         });
                     }
-                    if let Some(idx) = signout_idx {
-                        if self.tour_active {
-                            self.stop_tour();
-                        }
-                        let mut acct = self.accounts.remove(idx);
-                        let key = account_key(&acct);
-                        self.a_jobs.remove(&key);
-                        let removed =
-                            !self.settings.remembered.contains(&key) || vault::delete(&key);
-                        self.settings.remembered.retain(|id| id != &key);
-                        let prefix = format!("el-{}-", key);
-                        let to_remove: Vec<String> = self
-                            .sources
-                            .iter()
-                            .filter(|s| s.source_id.starts_with(&prefix))
-                            .map(|s| s.source_id.clone())
-                            .collect();
-                        for sid in &to_remove {
-                            self.disconnect_source(sid);
-                        }
-                        self.sources.retain(|s| !s.source_id.starts_with(&prefix));
-                        for idx in 0..self.tiles.len() {
-                            if self.tiles[idx]
-                                .assignment
-                                .as_ref()
-                                .is_some_and(|a| a.source_id.starts_with(&prefix))
-                            {
-                                self.clear_tile(idx);
-                            }
-                        }
-                        self.save_current_settings();
-                        thread::spawn(move || {
-                            EasyLiveClient::default().logout(&mut acct);
-                        });
-                        self.banner = if removed {
-                            "Signed out of EasyLive."
-                        } else {
-                            "Signed out. Remove the saved session in Windows Credential Manager."
-                        }
-                        .into();
-                        self.banner_is_error = !removed;
-                    }
-                    ui.separator();
-                }
-
-                ui.label(
-                    RichText::new(format!("Sources & Channels ({})", self.sources.len()))
-                        .strong()
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(4.0);
-
-                let mut color_changed = false;
-                let mut action_assign: Option<(String, u16)> = None;
-                let mut action_fill: Option<String> = None;
-                let mut action_disconnect: Option<String> = None;
-                let mut action_remove: Option<String> = None;
-                let mut action_select_src: Option<String> = None;
-
-                ScrollArea::vertical().show(ui, |ui| {
-                    if self.sources.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "No sources yet.\nClick '+ EasyLive' or '+ LAN / RTSP' above.",
-                            )
-                            .color(TEXT_MUTED)
-                            .size(12.0),
-                        );
-                    }
-                    for src in &self.sources {
-                        let is_connected = self.sessions.contains_key(&src.source_id);
-                        let is_selected =
-                            self.selected_source_id.as_deref() == Some(src.source_id.as_str());
-                        let kind_tag = match src.kind {
-                            SourceKind::EasyLive => "V3",
-                            SourceKind::P2pa => "P2P(A)",
-                            SourceKind::Lan => "LAN",
-                            SourceKind::Rtsp => "RTSP",
-                        };
-                        let tr_tag = match self.source_transport.get(&src.source_id) {
-                            Some(TransportMode::Direct) => " [DIRECT]",
-                            Some(TransportMode::Relay) => " [RELAY]",
-                            _ => "",
-                        };
-                        let header = format!("[{kind_tag}] {}{tr_tag}", src.name);
-                        let id = ui.make_persistent_id(&src.source_id);
-                        egui::collapsing_header::CollapsingState::load_with_default_open(
-                            ctx, id, true,
-                        )
-                        .show_header(ui, |ui| {
-                            let color = self
-                                .settings
-                                .colors
-                                .entry(id_key(&src.source_id))
-                                .or_insert(COLORS[0]);
-                            color_changed |= ui
-                                .color_edit_button_srgb(color)
-                                .on_hover_text("Source color")
-                                .changed();
-                            let label_color = if is_connected {
-                                ACCENT_MINT
-                            } else if is_selected {
-                                TEXT_MAIN
-                            } else {
-                                Color32::from_rgb(200, 214, 226)
-                            };
-                            if ui
-                                .selectable_label(
-                                    is_selected,
-                                    RichText::new(header).color(label_color).size(12.5),
-                                )
-                                .clicked()
-                            {
-                                action_select_src = Some(src.source_id.clone());
-                            }
-                        })
-                        .body(|ui| {
-                            if let Some(st) = self.source_status.get(&src.source_id) {
-                                ui.label(RichText::new(st).size(11.0).color(TEXT_MUTED));
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Fill Grid").clicked() {
-                                    action_fill = Some(src.source_id.clone());
-                                }
-                                if is_connected {
-                                    if ui.small_button("Disconnect").clicked() {
-                                        action_disconnect = Some(src.source_id.clone());
-                                    }
-                                }
-                                if matches!(src.kind, SourceKind::Lan | SourceKind::Rtsp) {
-                                    if ui.small_button("Remove").clicked() {
-                                        action_remove = Some(src.source_id.clone());
-                                    }
-                                }
-                            });
-                            for &(ch, ref cap) in &src.channels {
-                                let response = ui.add(
-                                    egui::Button::new(
-                                        RichText::new(format!("Ch {ch:02} · {cap}")).size(12.),
-                                    )
-                                    .sense(Sense::click_and_drag()),
-                                );
-                                response.dnd_set_drag_payload(CameraDrag::Camera((
-                                    src.source_id.clone(),
-                                    ch,
-                                )));
-                                if response.clicked() {
-                                    action_assign = Some((src.source_id.clone(), ch));
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                    }
-                });
-
-                if color_changed {
-                    self.save_current_settings();
-                }
-                if let Some(sid) = action_select_src {
-                    self.selected_source_id = Some(sid);
-                    if self.tour_active && self.settings.rotate_scope == "selected" {
-                        self.apply_tour_page(0, ctx);
-                    }
-                }
-                if (action_assign.is_some() || action_fill.is_some()) && self.tour_active {
+                },
+            );
+            if let Some(idx) = signout_idx {
+                if self.tour_active {
                     self.stop_tour();
                 }
-                if let Some((sid, ch)) = action_assign {
-                    let target_tile = self.selected_tile;
-                    let stream = self.settings.default_stream;
-                    self.assign_channel_to_tile(target_tile, &sid, ch, stream, ctx);
-                    // Advance selected tile for fast multi-camera click assignment
-                    self.selected_tile = (target_tile + 1) % self.layout.count().max(1);
+                let mut acct = self.accounts.remove(idx);
+                let key = account_key(&acct);
+                self.a_jobs.remove(&key);
+                self.collect_pacing();
+                let removed = !self.settings.remembered.contains(&key) || vault::delete(&key);
+                self.settings.remembered.retain(|id| id != &key);
+                let prefix = format!("el-{}-", key);
+                let to_remove: Vec<String> = self
+                    .sources
+                    .iter()
+                    .filter(|s| s.source_id.starts_with(&prefix))
+                    .map(|s| s.source_id.clone())
+                    .collect();
+                for sid in &to_remove {
+                    self.disconnect_source(sid);
                 }
-                if let Some(sid) = action_fill {
-                    self.fill_grid_from_source(&sid, ctx);
-                }
-                if let Some(sid) = action_disconnect {
-                    self.disconnect_source(&sid);
-                }
-                if let Some(sid) = action_remove {
-                    self.disconnect_source(&sid);
-                    self.sources.retain(|s| s.source_id != sid);
-                    for i in 0..self.tiles.len() {
-                        if self.tiles[i]
-                            .assignment
-                            .as_ref()
-                            .map(|a| a.source_id == sid)
-                            .unwrap_or(false)
-                        {
-                            self.clear_tile(i);
-                        }
+                self.sources.retain(|s| !s.source_id.starts_with(&prefix));
+                for idx in 0..self.tiles.len() {
+                    if self.tiles[idx]
+                        .assignment
+                        .as_ref()
+                        .is_some_and(|a| a.source_id.starts_with(&prefix))
+                    {
+                        self.clear_tile(idx);
                     }
-                    self.save_current_settings();
                 }
-            });
+                self.save_current_settings();
+                thread::spawn(move || {
+                    EasyLiveClient::default().logout(&mut acct);
+                });
+                self.banner = if removed {
+                    "Signed out of EasyLive."
+                } else {
+                    "Signed out. Remove the saved session in Windows Credential Manager."
+                }
+                .into();
+                self.banner_is_error = !removed;
+            }
+            ui.separator();
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let typing = ctx.wants_keyboard_input();
+        let (toggle, escape) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::F11)
+                    || (i.key_pressed(egui::Key::F) && !i.modifiers.any() && !typing),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        // Sending the viewport command inside ctx.input would reacquire its lock.
+        if toggle || (escape && self.fullscreen) {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        } else if escape && !typing && self.maximized_tile.is_some() {
+            self.maximized_tile = None;
+            self.quality_dirty = true;
+        }
     }
 
     fn render_video_wall(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG_DARK).inner_margin(Margin::same(6)))
+            .frame(Frame::new().fill(BG_DARK).inner_margin(if self.fullscreen {
+                Margin::ZERO
+            } else {
+                Margin {
+                    left: if self.show_sidebar { 0 } else { 12 },
+                    right: 12,
+                    top: 0,
+                    bottom: 0,
+                }
+            }))
             .show(ctx, |ui| {
                 let avail = ui.available_rect_before_wrap();
                 let gap = 2.0;
@@ -1620,8 +1487,8 @@ impl ChannelOneApp {
 
                 let cols = self.layout.cols.max(1) as f32;
                 let rows = self.layout.rows.max(1) as f32;
-                let cell_w = ((avail.width() - gap * (cols - 1.0)) / cols).max(40.0);
-                let cell_h = ((avail.height() - gap * (rows - 1.0)) / rows).max(40.0);
+                let cell_w = ((avail.width() - gap * (cols - 1.0)) / cols).max(1.0);
+                let cell_h = ((avail.height() - gap * (rows - 1.0)) / rows).max(1.0);
 
                 let cells = self.layout.cells.clone();
                 for (idx, cell) in cells.iter().enumerate() {
@@ -1650,7 +1517,7 @@ impl ChannelOneApp {
         } else {
             BORDER_SUBTLE
         };
-        let border_width: f32 = if is_selected { 2.0_f32 } else { 1.0_f32 };
+        let border_width = 1_f32;
 
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         painter.rect_filled(rect, CornerRadius::ZERO, BG_TILE);
@@ -1666,10 +1533,64 @@ impl ChannelOneApp {
         if let Some(payload) = resp.dnd_release_payload::<CameraDrag>() {
             self.drop_camera(idx, &payload, ctx);
         }
-        if resp.clicked() {
+        if resp.clicked() || resp.secondary_clicked() {
             self.selected_tile = idx;
         }
-        if resp.double_clicked() {
+        let mut maximize = resp.double_clicked();
+        let mut snap = false;
+        let mut record = false;
+        let mut clear = false;
+        let mut rotate = false;
+        let mut switch = false;
+        let mut auto = false;
+        let tile = &self.tiles[idx];
+        resp.context_menu(|ui| {
+            if let Some(a) = &tile.assignment {
+                if self
+                    .sources
+                    .iter()
+                    .any(|s| s.source_id == a.source_id && s.kind != SourceKind::Rtsp)
+                {
+                    auto = ui.selectable_label(tile.auto, "Auto quality").clicked();
+                    switch = ui
+                        .button(if a.stream == 1 {
+                            "Switch to Mainstream"
+                        } else {
+                            "Switch to Substream"
+                        })
+                        .clicked();
+                }
+                rotate = ui
+                    .button(format!("Rotate view 90° ({}°)", tile.rotation_deg))
+                    .clicked();
+                snap = ui.button("Save snapshot (PNG)").clicked();
+                record = ui
+                    .button(if tile.recorder.is_some() {
+                        "Stop recording"
+                    } else {
+                        "Start local recording (MP4)"
+                    })
+                    .clicked();
+                ui.separator();
+                clear = ui.button("Clear tile").clicked();
+            }
+            maximize |= ui
+                .button(if self.maximized_tile == Some(idx) {
+                    "Restore tile"
+                } else {
+                    "Maximize tile"
+                })
+                .clicked();
+            if self.fullscreen && ui.button("Exit fullscreen").clicked() {
+                self.fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                ui.close_menu();
+            }
+            if maximize || snap || record || clear || rotate || auto || switch {
+                ui.close_menu();
+            }
+        });
+        if maximize {
             self.selected_tile = idx;
             self.maximized_tile = if self.maximized_tile == Some(idx) {
                 None
@@ -1686,8 +1607,17 @@ impl ChannelOneApp {
             self.quality_dirty = true;
             self.last_motion = Instant::now();
         }
+        if tile.texture.is_none() && tile.last_frame.is_some() {
+            tile.upload(idx, ctx);
+        }
         if let Some(tex) = &tile.texture {
-            let size = tex.size_vec2();
+            let raw = tex.size_vec2();
+            let turns = (tile.rotation_deg / 90) % 4;
+            let size = if turns % 2 == 1 {
+                Vec2::new(raw.y, raw.x)
+            } else {
+                raw
+            };
             let ratios = video_rect.size() / size;
             let scale = if self.settings.fill {
                 ratios.x.max(ratios.y)
@@ -1695,12 +1625,20 @@ impl ChannelOneApp {
                 ratios.x.min(ratios.y)
             };
             let draw = Rect::from_center_size(video_rect.center(), size * scale);
-            painter.image(
-                tex.id(),
+            // Rotate texture coordinates rather than transforming every RGBA
+            // buffer. Hidden cameras only retain a reference to the latest frame.
+            let mut mesh = egui::Mesh::with_texture(tex.id());
+            mesh.add_rect_with_uv(
                 draw,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
                 Color32::WHITE,
             );
+            for vertex in &mut mesh.vertices {
+                for _ in 0..turns {
+                    vertex.uv = Pos2::new(vertex.uv.y, 1. - vertex.uv.x);
+                }
+            }
+            painter.add(mesh);
         } else {
             let msg = tile
                 .assignment
@@ -1737,12 +1675,23 @@ impl ChannelOneApp {
             .get(&id_key(&a.source_id))
             .copied()
             .unwrap_or(COLORS[0]);
-        let label = format!("Ch {:02} · {}", a.channel, name);
-        if let Some(s) = src {
-            resp.clone()
-                .on_hover_text_at_pointer(s.channel_name(a.channel));
-        }
-        let reserve = if tile.recorder.is_some() { 35. } else { 10. };
+        let reserve = if tile.recorder.is_some() {
+            if rect.width() >= 150. {
+                58.
+            } else {
+                26.
+            }
+        } else {
+            10.
+        };
+        let label = if rect.width() - reserve < 58. {
+            format!("{:02}", a.channel)
+        } else if rect.width() - reserve < 105. {
+            format!("{:02} · {}", a.channel, name)
+        } else {
+            format!("Ch {:02} · {}", a.channel, name)
+        };
+
         let mut job = egui::text::LayoutJob::simple_singleline(
             label,
             egui::FontId::proportional(11.),
@@ -1756,6 +1705,14 @@ impl ChannelOneApp {
             rect.min + Vec2::splat(5.),
             galley.size() + Vec2::new(12., 6.),
         );
+        if let Some(s) = src.filter(|_| ui.rect_contains_pointer(badge)) {
+            resp.clone().on_hover_text(format!(
+                "Ch {:02} · {} · {}",
+                a.channel,
+                s.name,
+                s.channel_name(a.channel)
+            ));
+        }
         painter.rect_filled(badge, CornerRadius::same(4), Color32::from_black_alpha(177));
         painter.rect_filled(
             Rect::from_min_size(badge.min, Vec2::new(3., badge.height())),
@@ -1764,7 +1721,22 @@ impl ChannelOneApp {
         );
         painter.galley(badge.min + Vec2::new(7., 3.), galley, TEXT_MAIN);
         if tile.recorder.is_some() {
-            painter.circle_filled(rect.right_top() + Vec2::new(-12., 12.), 5., ACCENT_RED);
+            if rect.width() >= 150. {
+                let badge = Rect::from_min_size(
+                    rect.right_top() + Vec2::new(-47., 5.),
+                    Vec2::new(42., 18.),
+                );
+                painter.rect_filled(badge, 4., Color32::from_rgb(188, 48, 69));
+                painter.text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "• REC",
+                    egui::FontId::proportional(10.),
+                    Color32::WHITE,
+                );
+            } else {
+                painter.circle_filled(rect.right_top() + Vec2::new(-12., 12.), 5., ACCENT_RED);
+            }
         }
         let hovered = ui.rect_contains_pointer(video_rect);
         if hovered && ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
@@ -1774,66 +1746,121 @@ impl ChannelOneApp {
             && tile
                 .last_hover
                 .is_some_and(|time| time.elapsed().as_millis() < 2200);
-        let mut snap = false;
-        let mut record = false;
-        let mut clear = false;
-        if show && rect.height() > 52. {
+        if show && rect.height() > 56. {
             ctx.request_repaint_after(Duration::from_millis(250));
-            let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 26.), rect.max);
-            painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_black_alpha(205));
+            let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 30.), rect.max);
+            painter.rect_filled(
+                bar,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(9, 17, 25, 215),
+            );
             ui.scope_builder(
                 egui::UiBuilder::new()
                     .max_rect(bar.shrink(3.))
                     .id_salt(("bar", idx)),
                 |ui| {
                     ui.set_clip_rect(bar);
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.spacing_mut().button_padding = Vec2::new(6., 2.);
+                    ui.spacing_mut().interact_size.y = 21.;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        clear = ui.small_button("×").clicked();
-                        if rect.width() > 105. {
-                            record = ui
-                                .small_button(if tile.recorder.is_some() {
+                        let button = |ui: &mut egui::Ui, label: &str, tip: &str| {
+                            ui.add(
+                                egui::Button::new(RichText::new(label).size(11.)).corner_radius(5.),
+                            )
+                            .on_hover_text(tip)
+                            .clicked()
+                        };
+                        clear |= button(ui, "×", "Clear tile");
+                        if rect.width() >= 200. {
+                            record |= button(
+                                ui,
+                                if tile.recorder.is_some() {
                                     "Stop"
                                 } else {
                                     "Rec"
-                                })
-                                .clicked();
-                            snap = ui.small_button("Snap").clicked();
+                                },
+                                "Record MP4 locally",
+                            );
                         }
-                        if src.is_some_and(|s| s.kind != SourceKind::Rtsp) {
-                            if ui
-                                .small_button(if a.stream == 0 { "HD" } else { "Sub" })
-                                .clicked()
+                        if rect.width() >= 260. {
+                            snap |= button(ui, "Snap", "Save PNG snapshot");
+                        }
+                        if rect.width() >= 155. && src.is_some_and(|s| s.kind != SourceKind::Rtsp) {
+                            switch |= button(
+                                ui,
+                                if a.stream == 0 { "MAIN" } else { "SUB" },
+                                if tile.auto {
+                                    "Auto quality. Click to switch manually."
+                                } else {
+                                    "Click to switch. Right-click the tile to restore auto quality."
+                                },
+                            );
+                        }
+                        if rect.width() >= 500. && tile.last_frame_at.is_some() {
+                            let (w, h) = tile.frame_size;
+                            let mut meta = format!("{w}×{h}");
+                            if let (Some(first), Some(last)) =
+                                (tile.frame_times.front(), tile.frame_times.back())
                             {
-                                tile.auto = false;
-                                tile.assignment.as_mut().unwrap().stream = 1 - a.stream;
-                                tile.started = Instant::now();
-                                tile.last_frame_at = None;
-                                self.quality_dirty = true;
-                            }
-                            if rect.width() > 225.
-                                && ui.selectable_label(tile.auto, "Auto").clicked()
-                            {
-                                tile.auto = !tile.auto;
-                                self.quality_dirty = true;
-                            }
-                        }
-                        if ui.small_button("↻").clicked() {
-                            tile.rotation_deg = (tile.rotation_deg + 90) % 360;
-                        }
-                        if rect.width() > 320. {
-                            match self.source_transport.get(&a.source_id) {
-                                Some(TransportMode::Direct) => {
-                                    ui.colored_label(ACCENT_MINT, "DIRECT");
+                                let dt = last.duration_since(*first).as_secs_f32();
+                                if dt > 0.05 {
+                                    meta.push_str(&format!(
+                                        " · {:.0} fps",
+                                        (tile.frame_times.len() - 1) as f32 / dt
+                                    ));
                                 }
-                                Some(TransportMode::Relay) => {
-                                    ui.colored_label(ACCENT_AMBER, "RELAY");
-                                }
-                                _ => {}
                             }
+                            if tile.rotation_deg != 0 {
+                                meta.push_str(&format!(" · {}°", tile.rotation_deg));
+                            }
+                            ui.label(RichText::new(meta).size(11.).color(TEXT_MUTED));
+                        }
+                        if rect.width() >= 340. {
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                match self.source_transport.get(&a.source_id) {
+                                    Some(TransportMode::Direct) => {
+                                        ui.label(
+                                            RichText::new(
+                                                if src.is_some_and(|s| s.kind == SourceKind::P2pa) {
+                                                    "DIRECT ONLY"
+                                                } else {
+                                                    "DIRECT"
+                                                },
+                                            )
+                                            .color(ACCENT_MINT)
+                                            .size(10.)
+                                            .strong(),
+                                        );
+                                    }
+                                    Some(TransportMode::Relay) => {
+                                        ui.label(
+                                            RichText::new("RELAY")
+                                                .color(ACCENT_AMBER)
+                                                .size(10.)
+                                                .strong(),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            });
                         }
                     });
                 },
             );
+        }
+        if rotate {
+            tile.rotation_deg = (tile.rotation_deg + 90) % 360;
+        }
+        if switch {
+            tile.auto = false;
+            tile.assignment.as_mut().unwrap().stream = 1 - a.stream;
+            tile.started = Instant::now();
+            tile.last_frame_at = None;
+            self.sync_active_session_channels();
+        } else if auto {
+            tile.auto = !tile.auto;
+            self.update_quality(false);
         }
         if snap {
             self.take_snapshot(idx);
@@ -1859,27 +1886,22 @@ impl ChannelOneApp {
         egui::TopBottomPanel::bottom("status_bar")
             .frame(
                 Frame::new()
-                    .fill(BG_PANEL)
-                    .inner_margin(Margin::symmetric(12, 5))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
+                    .fill(BG_DARK)
+                    .inner_margin(Margin::symmetric(12, 8)),
             )
             .show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = 16.;
                 ui.horizontal(|ui| {
                     let color = if self.banner_is_error {
                         ACCENT_RED
                     } else {
                         TEXT_MUTED
                     };
-                    ui.label(RichText::new(&self.banner).size(12.0).color(color));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(
-                                "Double-click tile: Maximize · F11: Fullscreen · Esc: Restore",
-                            )
-                            .size(11.0)
-                            .color(Color32::from_rgb(102, 120, 136)),
-                        );
-                    });
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.banner).size(12.).color(color))
+                            .truncate(),
+                    )
+                    .on_hover_text(&self.banner);
                 });
             });
     }
@@ -2244,23 +2266,20 @@ impl ChannelOneApp {
 
 impl eframe::App for ChannelOneApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::demo::capture(ctx);
         self.drain_events(ctx);
+        self.poll_recordings();
+        if !self.sessions.is_empty() {
+            let period = Duration::from_millis(500);
+            if self.last_maintenance.elapsed() >= period {
+                self.last_maintenance = Instant::now();
+                self.maintain_playback(ctx);
+            }
+            ctx.request_repaint_after(period);
+        }
+        let previous_max = self.maximized_tile;
 
-        // Keyboard shortcuts: F11 fullscreen, Esc restore maximized / exit fullscreen
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::F11) {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-            }
-            if i.key_pressed(egui::Key::Escape) {
-                if self.maximized_tile.is_some() {
-                    self.maximized_tile = None;
-                } else if self.fullscreen {
-                    self.fullscreen = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                }
-            }
-        });
+        self.handle_shortcuts(ctx);
 
         if self.tour_active {
             if self.settings.rotate_pause_maximized
@@ -2275,9 +2294,12 @@ impl eframe::App for ChannelOneApp {
         }
 
         self.render_top_bar(ctx);
-        self.render_sidebar(ctx);
         self.render_status_bar(ctx);
+        self.render_sidebar(ctx);
         self.render_video_wall(ctx);
+        if previous_max != self.maximized_tile {
+            self.sync_active_session_channels();
+        }
         if self.quality_dirty {
             if self.last_motion.elapsed().as_millis() >= 250 {
                 self.quality_dirty = false;
@@ -2288,13 +2310,20 @@ impl eframe::App for ChannelOneApp {
             }
         }
         self.render_modals(ctx);
+        self.finish_recordings(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Close all active recorders cleanly
+        // Fallback for OS shutdown without a normal close request.
         for tile in &mut self.tiles {
-            if let Some(rec) = tile.recorder.take() {
-                rec.close();
+            tile.stop_recording(&mut self.finalizing);
+        }
+        let deadline = Instant::now() + Duration::from_secs(13);
+        for rx in self.finalizing.drain(..) {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Ok(_)) => (),
+                Ok(Err(error)) => eprintln!("Recording failed: {error}"),
+                Err(_) => eprintln!("Recording did not finish before shutdown."),
             }
         }
         self.save_current_settings();
@@ -2320,9 +2349,21 @@ fn configure_dark_theme(ctx: &egui::Context) {
     visuals.panel_fill = BG_DARK;
     visuals.faint_bg_color = BG_TILE_BAR;
     visuals.extreme_bg_color = BG_TILE;
-    visuals.selection.bg_fill = Color32::from_rgb(35, 65, 60);
-    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_MINT);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
+    visuals.widgets.active.corner_radius = CornerRadius::same(7);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(27, 36, 46);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(46, 61, 76));
+    visuals.widgets.inactive.fg_stroke.color = TEXT_MAIN;
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 54, 69);
+    visuals.selection.bg_fill = Color32::from_rgb(36, 72, 63);
+    visuals.selection.stroke = Stroke::new(1_f32, Color32::from_rgb(90, 200, 162));
     ctx.set_visuals(visuals);
+    ctx.style_mut(|style| {
+        style.spacing.button_padding = Vec2::new(9., 5.);
+        style.spacing.interact_size.y = 27.;
+        style.spacing.item_spacing = Vec2::new(6., 6.);
+    });
 }
 
 #[cfg(test)]

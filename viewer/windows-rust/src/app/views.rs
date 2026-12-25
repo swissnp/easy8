@@ -201,6 +201,8 @@ mod tests {
             });
         }
         settings.always_fill = true;
+        settings.rotate_interval = 10;
+        settings.rotate_scope = "all".into();
         save_settings(&path, &settings).unwrap();
         let mut app = ChannelOneApp::from_settings(ctx, path);
         for id in ["home", "office"] {
@@ -230,6 +232,113 @@ mod tests {
             assert!(app.tiles[3].assignment.is_none());
         }
         let _ = std::fs::remove_file(&app.settings_path);
+    }
+
+    #[test]
+    fn warm_switches_expire_and_prioritize_foreground() {
+        let ctx = egui::Context::default();
+        let mut app = setup(&ctx);
+        for i in 0..102 {
+            let id = if i % 2 == 0 { "home" } else { "office" };
+            if i == 1 {
+                app.sessions.insert(id.into(), SessionHandle::mock(id));
+            }
+            assert!(app.sessions.contains_key(id));
+            app.fill_grid_from_source(id, &ctx);
+            let color = if id == "home" { 45 } else { 90 };
+            for ch in 1..=3 {
+                if i >= 2 {
+                    assert_eq!(
+                        app.tiles[ch - 1].last_frame.as_ref().unwrap().rgba[0],
+                        color
+                    );
+                }
+                app.sessions[id]
+                    .sender(app.events_tx.clone())
+                    .send(SessionEvent::Frame {
+                        delivery: None,
+                        source_id: id.into(),
+                        channel: ch as u16,
+                        frame: DecodedFrame {
+                            width: 2,
+                            height: 2,
+                            rgba: vec![color; 16],
+                        },
+                    })
+                    .unwrap();
+            }
+            app.drain_events(&ctx);
+            assert_eq!(app.standby.len(), if i == 0 { 0 } else { 3 });
+        }
+        app.maximized_tile = Some(2);
+        app.warm.insert(("office".into(), 4), (1, None));
+        assert_eq!(
+            app.desired_channels_for_source("office"),
+            vec![(3, 1), (1, 1), (2, 1), (4, 1)]
+        );
+        for saved in app.standby.values_mut() {
+            saved.expires = Instant::now();
+        }
+        app.maintain_playback(&ctx);
+        assert!(app.standby.is_empty() && !app.sessions.contains_key("home"));
+        assert!(app.sessions.contains_key("office"));
+        app.park_camera(0);
+        assert_eq!(app.standby.len(), 1);
+        app.disconnect_all();
+        assert!(app.standby.is_empty() && app.warm.is_empty() && app.sessions.is_empty());
+        std::fs::remove_file(app.settings_path).unwrap();
+    }
+
+    #[test]
+    fn freeze_restarts_one_camera_only_once() {
+        use crate::session::SessionCommand;
+        let ctx = egui::Context::default();
+        let mut app = setup(&ctx);
+        let (handle, commands) = SessionHandle::mock_with_commands("home");
+        app.sessions.insert("home".into(), handle);
+        app.source_transport
+            .insert("home".into(), TransportMode::Direct);
+        let now = Instant::now();
+        app.tiles[0].last_frame_at = Some(now);
+        app.tiles[1].last_frame_at = Some(now - Duration::from_secs(9));
+        app.settings.auto_reconnect = false;
+        app.maintain_playback(&ctx);
+        assert!(commands.try_recv().is_err());
+        app.settings.auto_reconnect = true;
+        app.maintain_playback(&ctx);
+        app.maintain_playback(&ctx);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(SessionCommand::Restart((2, 1)))
+        ));
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.tiles[0].last_frame_at, Some(now));
+        assert!(app.tiles[1].last_frame_at.is_none());
+        std::fs::remove_file(app.settings_path).unwrap();
+    }
+
+    #[test]
+    fn custom_playlist_and_active_scope_survive_page_changes() {
+        let ctx = egui::Context::default();
+        let mut app = setup(&ctx);
+        app.settings.rotate_scope = "custom".into();
+        app.settings.tour_cameras.insert(id_key("office"), vec![2]);
+        app.settings.tour_cameras.insert(id_key("home"), vec![1, 3]);
+        let expected = vec![("home".into(), 1), ("home".into(), 3), ("office".into(), 2)];
+        assert_eq!(app.tour_playlist(), expected);
+        app.apply_tour_page(0, &ctx);
+        assert_eq!(app.tiles[2].assignment.as_ref().unwrap().channel, 2);
+        app.save_current_settings();
+        let saved = load_settings(&app.settings_path);
+        assert_eq!(saved.tour_cameras, app.settings.tour_cameras);
+        app.settings.rotate_scope = "active".into();
+        app.apply_tour_page(0, &ctx);
+        assert_eq!(app.tour_sources.len(), 2);
+        app.apply_tour_page(1, &ctx);
+        assert_eq!(app.tour_playlist().len(), 6);
+        app.stop_tour();
+        assert!(app.tour_sources.is_empty());
+        std::fs::remove_file(app.settings_path).unwrap();
     }
 
     #[test]
@@ -282,8 +391,10 @@ mod tests {
             vec![(1, 1), (2, 1), (3, 1)]
         );
         for (id, ch, color) in [("home", 1, 45), ("office", 2, 90)] {
-            app.events_tx
+            app.sessions[id]
+                .sender(app.events_tx.clone())
                 .send(SessionEvent::Frame {
+                    delivery: None,
                     source_id: id.into(),
                     channel: ch,
                     frame: DecodedFrame {

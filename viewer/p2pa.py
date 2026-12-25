@@ -49,6 +49,15 @@ class StartupPacing:
         with self._lock:
             return 0.30 if self._clean_needed else 0.15
 
+    @property
+    def remaining(self):
+        with self._lock:
+            return self._clean_needed
+
+    def restore(self, remaining):
+        with self._lock:
+            self._clean_needed = remaining if type(remaining) is int and 0 <= remaining <= 3 else 0
+
     def observe(self, clean):
         with self._lock:
             self._clean_needed = max(0, self._clean_needed - 1) if clean else 3
@@ -356,6 +365,11 @@ class Client:
         for recorder in self.recorders:
             self._send('prepare', host=recorder.iot_id)
         return self.recorders
+
+    def switching(self, stable):
+        # Keep the SDK cancellation window even when the previous grid was healthy.
+        now = time.monotonic()
+        self.switch_until = max(self.switch_until, now + (0.55 if stable else 0.8))
 
     def can_play(self, allow_relay):
         return not self.closed.is_set() and (self._verified if self.direct_only else bool(allow_relay))
