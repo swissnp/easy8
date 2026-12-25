@@ -426,8 +426,11 @@ int main() {
   reply(5, 7);
   for (int tick = 1; tick <= 400 && !ready; ++tick) {
     Sleep(50);
-    if (!ready && tick % 40 == 20)
+    if (!ready && tick % 40 == 20) {
+      reply(5, verified() ? 16 : 17);
       task(17, "probe");
+      reply(5, 18);
+    }
   }
   if (!ready)
     die();

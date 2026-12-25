@@ -28,10 +28,31 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
                 (work / ('ChOneAEx.exe' if name == 'P2P_AEx.exe' else name)).write_bytes(data)
     shutil.copyfile(root / 'ChannelOneA.exe', work / 'ChannelOneA.exe')
     shutil.copyfile(root / 'NoRelay.dll', work / 'lvrtmp.dll')
+    import ctypes
+    ctypes.windll.kernel32.SetErrorMode(3)
+    for dll in ['msdmo.dll','lvmedia.dll','libfaac.dll']:
+        try:
+            lib = ctypes.WinDLL(dll if dll=='msdmo.dll' else str(work / dll))
+            print('Library check', dll, 'loaded')
+            import _ctypes
+            _ctypes.FreeLibrary(lib._handle)
+            del lib
+        except OSError as e:
+            print('Library check',dll, e.winerror)
+    def observe():
+        for image in ['ChOneAEx.exe', 'P2P_AEx.exe']:
+            proc=subprocess.run(['tasklist','/FI','IMAGENAME eq '+image,'/NH'],capture_output=True)
+            print('Player running',image,image.lower().encode() in proc.stdout.lower())
+    # Release probe modules before the isolated player starts.
+    if 'lib' in locals():
+        import _ctypes
+        _ctypes.FreeLibrary(lib._handle)
     child = subprocess.Popen([work / 'ChannelOneA.exe'], cwd=work, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=subprocess.CREATE_NO_WINDOW)
-    timeout = Timer(35, child.kill)
+    inspector=Timer(6, observe)
+    inspector.start()
+    timeout = Timer(16, child.kill)
     timeout.start()
     try:
         child.stdin.write(struct.pack('<I', random.randint(40000,59000)))
@@ -41,6 +62,16 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
             if len(header) != 12:
                 print('Runtime files', [(f.suffix, f.stat().st_size) for f in work.rglob('*') if f.suffix.lower() in ('.db','.log','.ini') and f.is_file()])
                 print('Early exit 0x%08X' % (child.wait(3) & 0xffffffff))
+                try:
+                    trial = subprocess.Popen([work / 'ChOneAEx.exe'], cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                    try:
+                        print("Player exit 0x%08X" % (trial.wait(3) & 0xffffffff))
+                    except subprocess.TimeoutExpired:
+                        trial.kill()
+                        trial.wait()
+                        print("Player launch successful")
+                except OSError as e:
+                    print("Player launch error",e.winerror)
                 raise SystemExit(1)
             kind, arg, size = struct.unpack('<III', header)
             if size or kind not in [0,5]:
@@ -54,6 +85,7 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
                 break
             print('Startup phase', arg)
     finally:
+        inspector.cancel()
         timeout.cancel()
         if child.poll() is None:
             child.kill()
