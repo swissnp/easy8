@@ -1,0 +1,109 @@
+typedef struct st_8d09c_0 {
+    uint128_t field_0;
+    uint128_t field_a;
+    unsigned long long field_1a;
+} st_8d09c_0;
+
+typedef struct st_8d09c_2 {
+    unsigned long long field_0;
+} st_8d09c_2;
+
+extern unsigned long long __ZZN16CLS_ChannelBasic12CreateConnIdEvE11llConnectId;
+extern st_8d09c_2 *__ZN18CLS_P2PClientSDKV325P2PClientSDKV3_OpenStreamE;
+
+unsigned long long CLS_P2PV3Channel::StartRealPlayByProxy(long long a0, long long a1, unsigned long a2, long long a3)
+{
+    unsigned long long v18;  // w8
+    unsigned long v19;  // x9
+    unsigned long long v20;  // x19
+    unsigned long v21;  // x8
+    st_8d09c_0 *idx;  // [bp-0x198], Other Possible Types: unsigned long, unsigned long long
+    uint128_t v1;  // [bp-0x190], Other Possible Types: unsigned long long
+    unsigned long long v2;  // [bp-0x150]
+    unsigned long long v3;  // [bp-0x140]
+    unsigned int v4;  // [bp-0x130]
+    unsigned long long v5;  // [bp-0x128]
+    unsigned long long v6;  // [bp-0x120]
+    unsigned long long v7;  // [bp-0x118]
+    double v8;  // [bp-0x110]
+    unsigned long v9;  // [bp-0x108], Other Possible Types: unsigned long long
+    unsigned long long v10;  // [bp-0x80]
+    unsigned int v11;  // [bp-0x78]
+    long long v12;  // [bp-0x70]
+    unsigned long long v13;  // [bp-0x68]
+    unsigned long long v14;  // [bp-0x59]
+    unsigned long long v15;  // [bp-0x54]
+    char *v16;  // [bp-0x10]
+    char v17;  // [bp+0x0]
+
+    v16 = &v17;
+    __ZZN16CLS_ChannelBasic12CreateConnIdEvE11llConnectId = __ZZN16CLS_ChannelBasic12CreateConnIdEvE11llConnectId + 1;
+    v15 = 0;
+    idx = operatornew(32);
+    v1 = 0x8000000000000020000000000000001a;
+    idx->field_0 = 0x762f747365722f62657779616c65722f;
+    *(uint128_t *)((char *)&idx->field_0 + 10) = 0x79616c702f6e6f697369762f74736572;
+    *((char *)&idx->field_a + 10) = 0;
+    CLS_P2PV3Channel::GetRealPlayProxyUrl(a0, a1, &idx, a3, &v15, 1);
+    if ((char)*(char *)((void*)&v1 + 15) >= 0)
+    {
+        v18 = v15;
+        if (!v18)
+            goto LABEL_8d1a8;
+LABEL_8d148:
+        v19 = v18;
+        if (v18 == 10004)
+            v19 = 0xfffffffffffffffd;
+        if (v18 == 3100)
+            v20 = 0xfffffffffffffffc;
+        else
+            v20 = v19;
+    }
+    else
+    {
+        operatordelete(idx);
+        v18 = v15;
+        if (v18)
+            goto LABEL_8d148;
+LABEL_8d1a8:
+        v21 = (unsigned int)v14;
+        if (!(v21 >> 31 & 1))
+        {
+            if (!(unsigned int)v21)
+                goto LABEL_8d20c;
+            goto LABEL_8d1c4;
+        }
+        else if (v13)
+        {
+LABEL_8d1c4:
+            __ZN18CLS_P2PClientSDKV325P2PClientSDKV3_OpenStreamE();
+        }
+        else
+        {
+LABEL_8d20c:
+            idx = 1198152;
+            v9 = 1198192;
+            std::__1::ios_base::init(&v9, &v1);
+            v10 = 0;
+            v11 = 0xffffffff;
+            idx = 1198048;
+            v9 = 1198088;
+            std::__1::basic_streambuf<char, std::__1::char_traits<char>>::basic_streambuf(&v1);
+            v2 = 0;
+            v4 = 16;
+            idx = 1197920;
+            v1 = 1198248;
+            v9 = 1197960;
+            v6 = "P2PSDK_V3";
+            v7 = "StartRealPlayByProxy";
+            v3 = 0;
+            v5 = "../../../TDFramework/P2P/P2PSDK_V3/cls_p2pv3channel.cpp";
+            v8 = 4.243992893e-314;
+            std::__1::__put_character_sequence<char, std::__1::char_traits<char>>(&idx, "StartRealPlayByProxy GetRealPlayProxyUrl empty", 46);
+            v20 = 0xffffffffffffffff;
+        }
+    }
+    if (v14 < 0)
+        operatordelete(v12);
+    return v20;
+}

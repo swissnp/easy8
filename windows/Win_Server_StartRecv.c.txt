@@ -1,0 +1,267 @@
+// Windows x64 SDK 5.5.0.0, RVA 0x2e2b90, inferred pseudocode, angr 10.0.9
+typedef struct st_1802e2b90_0 {
+    char field_0;
+    char field_1;
+    char padding_2[22];
+    long long field_18;
+    long long field_20;
+    long long field_28;
+    long long field_30;
+} st_1802e2b90_0;
+
+typedef struct st_1802e43b0_0 {
+    char padding_0[8];
+    int field_8;
+    char padding_c[272];
+    int field_11c;
+    char padding_120[20];
+    int field_134;
+    unsigned int field_138;
+    char padding_13c[336];
+    unsigned int field_28c;
+} st_1802e43b0_0;
+
+int sub_1802e2b90(unsigned long a0, int *a1, st_1802e43b0_0 *a2, st_1802e2b90_0 *a3, unsigned int a4)
+{
+    char *v29;  // rdi
+    char *k;  // rsi
+    unsigned long long v39;  // rcx
+    char *iter;  // rdi
+    unsigned long long v41;  // rcx
+    char *node;  // rdi
+    unsigned long long v43;  // rcx
+    char *iter1;  // rdi
+    char *n;  // rsi
+    unsigned long long v46;  // rcx
+    char *iter2;  // rdi
+    unsigned long long v30;  // rcx
+    char *i0;  // rsi
+    unsigned long long v49;  // rcx
+    char *v31;  // rdi
+    char *v32;  // rdi
+    unsigned long long v33;  // rcx
+    st_1802e2b90_0 *i;  // rsi
+    char *j;  // rdi
+    unsigned long long v36;  // rcx
+    char *v37;  // rdi
+    char *v0;  // [bp-0x1c8], Other Possible Types: long long
+    unsigned int v1;  // [bp-0x1b8]
+    unsigned long v2;  // [bp-0x1b0]
+    unsigned int v3;  // [bp-0x1a8]
+    int v4;  // [bp-0x1a4]
+    char v5;  // [bp-0x1a0]
+    unsigned int v6;  // [bp-0x188]
+    unsigned int v7;  // [bp-0x180]
+    char v8;  // [bp-0x17c]
+    unsigned int v9;  // [bp-0x178]
+    unsigned int v10;  // [bp-0x174]
+    unsigned int v11;  // [bp-0x160]
+    unsigned int v12;  // [bp-0x15c]
+    long long v13;  // [bp-0x158]
+    unsigned int v14;  // [bp-0x150]
+    unsigned int v15;  // [bp-0x148]
+    char v16;  // [bp-0x144]
+    unsigned int v17;  // [bp-0x128]
+    char v18;  // [bp-0x120]
+    unsigned int v19;  // [bp-0x104]
+    unsigned int v20;  // [bp-0x100]
+    char v21;  // [bp-0xe8]
+    char v22;  // [bp-0xa8]
+    char v23;  // [bp-0x88]
+    char v24;  // [bp-0x68]
+    unsigned long long v25;  // [bp-0x28]
+    st_1802e2b90_0 *v27;  // [bp+0x20]
+
+    v27 = a3;
+    v25 = 0xfffffffffffffffe;
+    v4 = -0x1;
+    v2 = 0;
+    v3 = 0;
+    v1 = a2->field_134;
+    if (!a2->field_138 || a2->field_138 == 2 || a2->field_138 == 0x100 || a2->field_138 == 0x101)
+    {
+        sub_1800076d0(&v5, a0 + 20728, _INSERT(a2, 0, 1));
+        v29 = &a2->padding_c[0];
+        v30 = 0xffffffffffffffff;
+        do
+        {
+            v31 = v29;
+            if (!v30)
+                break;
+            v30 -= 1;
+            v29 = v31 + 1;
+        } while (*v31);
+        if (~v30 != 1)
+        {
+            v0 = &v3;
+            v4 = sub_1802e3940(a0, a1, a2, &v2, v0);
+        }
+        else
+        {
+            if (v1 == 2)
+            {
+                v0 = &v3;
+                v4 = sub_1802e4d90(a0, a1, a2, &v2, v0);
+            }
+            else
+            {
+                if (v1 == 4)
+                {
+                    v0 = &v3;
+                    v4 = sub_1802e5570(a0, a1, a2, &v2, v0);
+                }
+                else
+                {
+                    if (v1 == 5)
+                    {
+                        v0 = &v3;
+                        v4 = sub_1802e5bd0(a0, a1, a2, &v2, v0);
+                    }
+                    else
+                    {
+                        if (v1 == 6)
+                        {
+                            v0 = &v3;
+                            v4 = sub_1802e5dc0(a0, a1, a2, &v2, v0);
+                        }
+                        else
+                        {
+                            if (v1 == 7)
+                            {
+                                v0 = &v3;
+                                v4 = sub_1802e5170(a0, a1, a2, &v2, v0);
+                            }
+                            else
+                            {
+                                if (v1 == 8)
+                                {
+                                    v0 = &v3;
+                                    v4 = sub_1802e5fb0(a0, a1, a2, &v2, v0);
+                                }
+                                else
+                                {
+                                    v0 = &v3;
+                                    v4 = sub_1802e43b0(a0, a1, a2, &v2, v0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        sub_180007770(&v5);
+    }
+    else if (a2->field_138 == 1)
+    {
+        v0 = &v3;
+        v4 = sub_1802e3940(a0, a1, a2, &v2, v0);
+    }
+    if (v2 && v4 >= 0)
+    {
+        v32 = &v21;
+        v33 = 56;
+        for (i = v27; v33; i = &i->field_1)
+        {
+            v33 -= 1;
+            *v32 = i->field_0;
+            v32 += 1;
+        }
+        sub_180454d10(v2, v3, &v21);
+        sub_180454f00(v2, v3, v27->field_18, v27->field_20);
+        sub_1804550c0(v2, v3, v27->field_28, v27->field_30);
+    }
+    if (v4 < 0 && *a1 >= 0)
+    {
+        v7 = 0;
+        j = &v8;
+        for (v36 = 28; v36; j += 1)
+        {
+            v36 -= 1;
+            *j = 0;
+        }
+        v6 = sub_18000b210(*a1, &v7, 32);
+        if (!v6)
+        {
+            sub_18043b9b0("[CLS_Server::StartRecv] start recv failed! Force stop recv!logonID = %d, Chananel = %d", v9, v10);
+            v37 = &v22;
+            k = &v7;
+            for (v39 = 32; v39; k += 1)
+            {
+                v39 -= 1;
+                *v37 = *k;
+                v37 += 1;
+            }
+            sub_1802e31c0(a0, &v22);
+            *a1 = -0x1;
+        }
+        else
+        {
+            sub_18043ba70();
+            sub_18043ba90();
+            sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecv", 2342);
+            sub_18043bb70("[CLS_Server::StartRecv] AnalyzeRecvId failed! ");
+        }
+    }
+    if (!a4)
+    {
+        return v4;
+    }
+    else if (v4 >= 0)
+    {
+        v12 = a2->field_8;
+        v11 = a2->field_134;
+        v14 = a2->field_138;
+        *(char *)&v0 = 1;
+        v13 = sub_1802dfca0(a0, v12, v11, v14, v0);
+        if (!v13)
+        {
+            sub_18043ba70();
+            sub_18043ba90();
+            sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecv", 2367);
+            sub_18043bb70("[CLS_Server::StartRecv] NULL == pclsDataChan!");
+            return v4;
+        }
+        v15 = 0;
+        iter = &v16;
+        for (v41 = 28; v41; iter += 1)
+        {
+            v41 -= 1;
+            *iter = 0;
+        }
+        sub_18000b210(*a1, &v15, 32);
+        sub_1802da080(v13);
+        v17 = 0;
+        node = &v18;
+        for (v43 = 48; v43; node += 1)
+        {
+            v43 -= 1;
+            *node = 0;
+        }
+        v17 = 56;
+        v18 = *(long long *)&a2[1].padding_c[36];
+        v19 = 0;
+        v20 = 0;
+        iter1 = &v24;
+        n = &v17;
+        for (v46 = 56; v46; n += 1)
+        {
+            v46 -= 1;
+            *iter1 = *n;
+            iter1 += 1;
+        }
+        iter2 = &v23;
+        i0 = &v15;
+        for (v49 = 32; v49; i0 += 1)
+        {
+            v49 -= 1;
+            *iter2 = *i0;
+            iter2 += 1;
+        }
+        v4 = sub_1802e66d0(a0, &v23, &v24, v17);
+        return v4;
+    }
+    else
+    {
+        return v4;
+    }
+}

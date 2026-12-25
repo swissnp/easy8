@@ -1,0 +1,1478 @@
+IP:  platform ip    
+PORT: 7000
+Notice：The header in the interface needs to be passed in token, obtained from section 1.1
+Get user token
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/user/loginUser
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+username
+String
+Platform username
+Yes
+password
+String
+User password
+Yes
+Request example：
+{
+    "username": "admin",   
+    "password": "111111"
+}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+{}
+Return content
+content{}
+Parameter name
+Type
+Description
+id
+String
+User id
+ip
+String
+Login ip
+level
+Int
+User level
+userName
+String
+User name
+token
+String
+User token 
+sysId
+String
+System ID
+dtLastLoginTime
+Long
+Last login time (timestamp)
+passwordLastUpdate
+Long
+Last password update time (timestamp)
+expiredTime
+Int
+Token validity period (seconds)
+Response：
+{
+    "content": {
+        "dtLastLoginTime": 1757650685000,
+        "level": 1000,
+        "sysId": "PG",
+        "passwordLastUpdate": 1757590436000,
+        "ip": "127.0.0.1",
+        "id": "admin",
+        "userName": "admin",
+        "expiredTime": 1800,
+        "token": "1ySTdyV6o02AVWriKwQBh3j9AOYqO+XJ70UoHgskn8PI2Y50/cMz9gekItzW5m8ZeKv/FNnhgAJf0t9hGP11Zw=="
+    },
+    "count": 0,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "Success"
+}
+Query device information
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/device/queryDeviceList
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+iDeviceTypes
+[]
+Device type collection
+Yes
+sDeviceId
+String
+device id (First query based on device type, then use the returned sDeviceId field for precise search.)
+No
+sId
+String
+Device sId (First query based on device type, then use the returned sId field for precise search.)
+No
+sName
+String
+Device name
+No
+isPage      
+boolean
+Whether to paginate. (When pagination is enabled (isPage = true), the maximum value for pageSize is 500.When pagination is not enabled (isPage = false),the first 10,000 records are queried by default.)
+Yes
+pageSize      
+Int
+number of items (Required when isPage is true)
+(Range: 1~500)
+No
+pageNum
+Int
+Current page (Required when isPage is true)
+(Range: greater than 0)
+No
+Request example：
+{
+    "sName": "",
+    "sId":"",
+    "sDeviceId": "",
+    "iDeviceTypes": [5], 
+    "isPage": true,
+    "pageSize": 10,
+    "pageNum": 1
+}
+Device type code table:
+
+Type
+Name
+3
+Middleware server
+4
+Encoding equipment
+5
+Camera(Channel)
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+(total number of items in pagination)
+content
+[]
+Return content
+content[]
+Parameter name
+Type
+Description
+iDeviceType
+Int
+Device type
+iProjectControl
+Int
+Whether to have total control: 1 yes  0 no
+onlineStatus
+Int
+Device online status: 1 online  0 offline
+sDeviceId
+String
+Device sDeviceId
+sDeviceTypeName
+String
+Device type name
+sDomainType
+String
+Data Sources
+sExtendInfo
+String
+Extended Information
+sId
+String
+Device sId
+sIp
+String
+Device ip
+sMiddlewareId
+String
+Middleware sId
+sMiddlewareName
+String
+Middleware name
+sName
+String
+Device name
+sOrgId
+String
+Organization id
+sOrgName
+String
+Organization name
+sParentDeviceId
+String
+Parent deviceId
+sParentId
+String
+Parent device sId
+sParentName
+String
+Parent device name
+sExtendInfo
+Parameter name
+Type
+Description
+type
+String
+Video Channel Type(0 Gun Machine, 1 Spherical Camera, 2 Hemisphere, 3 Panorama)
+longitude
+String
+Longitude
+latitude
+String
+Latitude
+Response：
+{
+    "content": [
+        {
+      "iDeviceType": 5,
+      "iProjectControl": 0,
+      "onlineStatus": 0,
+      "sDeviceId": "e1f7368226fb481c9a2c374a4165a2b3",
+      "sDeviceTypeName": "Video Camera",
+      "sDomainType": "",
+      "sExtendInfo": "{\"latitude\":\"39\",\"longitude\":\"144\",\"type\":\"0\"}",
+      "sId": "337d0ace-f29a-4b14-bbec-ba74f0794843",
+      "sIp": "",
+      "sMiddlewareId": "19d2a2a2528b43b2b2f53720223845da",
+      "sMiddlewareName": "155zk",
+      "sName": "999_Channel018",
+      "sOrgId": "7851e24cf77a4647b05649264a74a1a6",
+      "sOrgName": "wqy",
+      "sParentDeviceId": "c3090f234b9a44ee8a57aa14c21f1c51",
+      "sParentId": "149488a52703479da22bee4d03b025f4",
+      "sParentName": "999"
+    },
+    ],
+    "count": 2,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "Success"
+}
+Get RTSP video stream in batches (live)
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/videoStreaming/getRtspById
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+sId
+[]
+Channel sId collection (Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+Request example：
+{
+    "sId": [
+        "0b5018df-d314-4d52-a381-24119fe47402"
+    ]
+}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+[]
+Return content
+content[]
+Parameter name
+Type
+Description
+sId
+String
+Channel sId
+url
+String
+Live URL address
+Response：
+{
+    "content":[
+        {
+            "sId":"21dsec1d-4a27-48d1-we4c5-e44fcc23110",      "url":"rtsp://127.0.0.1:1554/s?dev=c2c963786e0645e287bdab3fd6eea2e9&sup=0ca569d779524a7b8dca541fae9734c1&supip=127.0.0.1&support=8000&ch=1&type=0"
+        }
+    ],
+    "count":0,
+    "statusCode":"API-COMMON-INF-OK",
+    "statusMessage":"Success"
+}
+Get the RTSP video stream in batches (playback)
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/videoStreaming/getRtspBackById
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+sId
+[]
+Channel sId collection(Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+ip
+String
+The platform IP
+Yes
+startTime
+String
+Playback start time
+(format as shown in the request example)
+Yes
+endTime  
+String
+Playback end time
+(format as shown in the request example)
+Yes
+Request example：
+{
+    "sId": [
+        "387ddf0e-5bfd-4fd4-8b0d-0890b61f9d78"
+    ],
+    "ip":"127.0.0.1",
+    "startTime": "2025-09-02T17:00:00",
+    "endTime": "2025-09-02T17:00:59"
+}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+[]
+Return content
+content[]
+Parameter name
+Type
+Description
+sId
+String
+Channel sId 
+url
+String
+rtsp playback address
+Response：
+{
+    "content": [
+        {
+            "sId": "0b5018df-d314-4d52-a381-24119fe47402",
+            "url": "rtsp://10.30.23.211:1554/s?dev=0ca569d779524a7b8dca541fae9734c1&storageType=1&hostid=c2c963786e0645e287bdab3fd6eea2e9&starttime=2024-05-15T01:00:00&endtime=2024-05-15T02:00:00&filetype=0&filename=0"
+        }
+    ],
+    "count": 1,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "Success"
+}
+
+Preview Snapshot
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/deviceSetting/videoSnapshot
+Interface calling method：
+Post
+Content-Type：
+application/json
+Note: Only one image can be captured per snapshot operation.
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+cmd
+Int
+Capture Type: 0: Real-time Preview Capture, 1: On-demand Capture
+Yes
+channelSid
+String
+Channel sId(Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+dataType
+Int
+Code stream number: 0 main code stream, 1 sub code stream. Default is 0 (main stream).
+No
+Request example：
+{
+"cmd": 0,
+    "channelSid": "931f310c889141fbbd376d468eb5b8bb"
+}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+[]
+Return content
+Content{}
+Parameter name
+Type
+Description
+pic
+String
+image data (Base64 encoded)
+size
+Int
+image size (in bytes)
+Response：
+{
+  "content": {
+    "pic": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAJAAsADAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkd.......=",
+    "size": 61824
+  },
+  "count": 0,
+  "statusCode": "API-COMMON-INF-OK",
+  "statusMessage": "Success"
+}
+ Video Remote Snapshot
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/deviceSetting/videoSnapshot
+Interface calling method：
+Post
+Content-Type：
+application/json
+Note: Only one image can be captured per snapshot operation.
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+cmd
+Int
+Capture Type: 0: Real-time Preview Capture, 1: On-demand Capture
+Yes
+channelSid
+String
+Channel sId(Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+dataType
+Int
+Code stream number: 0 main code stream, 1 sub code stream. Default is 0 (main stream).
+No
+startTime
+String
+Snapshot time
+Yes
+storageType
+Int
+Storage Type (0: Centralized Storage, 1: Front-end Storage)
+If storageType is not provided, both centralized storage and front-end storage will be queried, and whichever is found will be returned.
+No
+
+Request example：
+{    "cmd": 1,    "channelSid": "7e420eeb-ea4d-47ff-99c7-0135870e2c42",    "startTime": "2025-08-29 13:00:00"}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+[]
+Return content
+Content{}
+Parameter name
+Type
+Description
+pic
+String
+image data (Base64 encoded)
+size
+Int
+image size (in bytes)
+Response：
+{
+  "content": {
+    "pic": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAJAAsADAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkd.......=",
+    "size": 61824
+  },
+  "count": 0,
+  "statusCode": "API-COMMON-INF-OK",
+  "statusMessage": "Success"
+}
+PTZ control
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/grpc/ptzControlOther
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+channelSid
+String
+Channel id (Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+ptzCmd
+Int
+Command 
+Yes
+isStart
+Int
+Whether to start :with 0 to stop and 1 to start
+Yes
+ptzParam
+Int
+Command parameters (pan/tilt Speed range 1-7, higher value means faster speed; preset position range: 1-256)
+Yes
+Request example：
+{
+    "channelSid": "30c710bf-fb12-43df-b683-e3402e815936",
+    "ptzCmd":11,
+    "isStart":1,
+    "ptzParam":1
+}
+ptzCmd
+PTZ command description
+ptzParam
+Command parameters description
+isStart description
+21
+Up
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+22
+Down
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+23
+Left
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+24
+Right
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+25
+Upper left
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+26
+Upper right
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+27
+Lower left
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+28
+Lower right
+1~7
+Pan/Tilt Speed
+1(start)/ 0(stop)
+11
+Zoom In
+1~7
+Zoom In Speed
+1(start)/ 0(stop)
+12
+Zoom Out
+1~7
+Zoom Out Speed
+1(start)/ 0(stop)
+13
+Focus In
+1~7
+Focus In Speed
+1(start)/ 0(stop)
+14
+Focus Out
+1~7
+Focus Out Speed
+1(start)/ 0(stop)
+15
+Iris Open
+1~7
+Iris Open Speed
+1(start)/ 0(stop)
+16
+Iris Close
+1~7
+Iris Close Speed
+1(start)/ 0(stop)
+39
+Preset Recall
+1~256
+Preset ID()
+1 
+8
+Add Preset
+1~256
+Preset ID
+1 
+9
+Delete Preset
+1~256
+Preset ID
+0 
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+{}
+Return content
+Response：
+{
+    "content": {},
+    "count": 0,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "success"
+}
+
+Get presets
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/grpc/queryConfigExGetAbility
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+channelSid
+String
+Channel id (Obtain the sId field from the result returned by querying channel device information in section 1.2)
+Yes
+Request example：
+{
+    "channelSid": "30c710bf-fb12-43df-b683-e3402e815936"
+}
+
+
+
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+{}
+Return content
+Content{}
+Parameter name
+Type
+Description
+preset_list
+[]
+Preset List
+Response：
+{
+    "content": {
+        "preset_list": [
+            1,
+            2,
+            3
+        ]
+    },
+    "count": 0,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "Success"
+}
+
+Event alarm query
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/alarmQuery/getAlarmInfo
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+iEvent
+String
+Alarm event type id
+No
+sDeviceIdList
+[]
+Device Id collection (Obtain the sId field from the result returned by querying channel device information in section 1.2.)
+No
+sDeviceName
+String
+Device Name
+No
+startTime
+date
+Starting time
+(format as shown in the request example)
+No
+endTime
+date
+End Time
+(format as shown in the request example)
+No
+pageNum
+Int
+page number
+(Range: greater than 0)
+
+Yes
+pageSize
+Int
+Number of page data items
+(Range: 1~ 100,000)
+Yes
+Request example：
+{
+    "iEvent": 2,
+    "sDeviceIdList":["07ccd60e-a1cb-4df8-b84a-210a2c7307fd"],
+    "sDeviceName":"002",
+    "startTime": "2025-09-03 00:00:00",
+    "endTime": "2025-09-14 15:59:59",
+    "pageNum": 1,
+    "pageSize": 10
+}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+[]
+Return content
+content[ ]
+Parameter name
+Type
+Description
+dtTime
+String
+Alarm time
+iEvent
+int
+Alarm event type id
+iEventSub
+int
+Alarm event sub type id
+sAlarmEventName
+String
+Alarm type name
+sAlarmKey
+String
+Alarm Key
+sAlarmLevelId
+String
+Alarm level sId
+sAlarmLevelName
+String
+Alarm level name
+sDeviceId
+String
+Device sId
+sDeviceName
+String
+Device name
+sDeviceType
+String
+Device type
+sId
+String
+Alarm ID
+Alarm event code table:
+Id
+Text
+Id
+Text
+1
+Offline
+17
+IVA Rule3 Alarm
+10
+Audio Loss Alarm
+175
+Elevator control hemisphere alarm
+100001009
+Alarm when the number of people in the traffic volume area exceeds the limit
+18
+IVA Rule4 Alarm
+100001010
+Number of people in the traffic volume area, fire alarm
+19
+IVA Rule5 Alarm
+10001
+Online
+2
+Video Motion Alarm
+10002
+Video Motion Alarm Clear
+20
+IVA Rule6 Alarm
+10003
+Video Loss Alarm Clear
+200
+High cloud load alarm clear
+10004
+Video Mask Alarm Clear
+20001001
+Deployment Alarm
+10005
+Full Disk Alarm Clear
+20001002
+Stranger Alarm
+10006
+Disk Failure Alarm Clear
+20001003
+Frequency Alarm
+10007
+Port Input Alarm Clear
+20001004
+Duration Alarm
+10010
+Audio Loss Clear
+20004
+Central Call
+10013
+Intelligent Analysis Rule 12: Alarm Suppression
+20005
+Call Hang Up
+10015
+IVA Rule1 Alarm Clear
+2001
+Invalid Period
+10016
+IVA Rule2 Alarm Clear
+2002
+Invalid Gate Area
+10017
+IVA Rule3 Alarm Clear
+2003
+Read Privilege Card
+10018
+IVA Rule4 Alarm Clear
+2004
+Read Patrol Card
+10019
+IVA Rule5 Alarm Clear
+2005
+Card Reading Event
+10020
+IVA Rule6 Alarm Clear
+2006
+Multi-card Ban
+10021
+IVA Rule7 Alarm Clear
+2007
+It is forbidden to open the first card
+10022
+IVA Rule8 Alarm Clear
+2008
+Invalid password to open the door (open the door with pure password)
+10023
+Intelligent Analysis Rule 9: Alarm Suppression
+2011
+Card Table Is Full
+10024
+Intelligent Analysis Rule 10: Alarm Suppression
+2012
+Fire Alarm
+10025
+Intelligent Analysis Rule 11: Alarm Suppression
+2013
+Close The Door Normally
+10026
+Brightness Abnormal Alarm Clear
+2014
+Open the door with pure password
+10027
+Video Obscure Alarm Clear
+2015
+Switch Input High Level
+10028
+Signal Void Alarm Clear
+2016
+Switch Input Low Level
+10029
+Color Cast Alarm Clear
+2019
+FLASH Fault Alarm
+10030
+Noise Alarm Clear
+2020
+Low Supply Voltage Alarm
+10031
+Scene Change Alarm Clear
+2021
+Automatically open the door according to schedule
+10032
+Screen Freezing Alarm Clear
+2022
+Restore automatic control according to schedule
+10033
+PTZ Loss Alarm Clear
+2023
+Door lock relay coil is powered on
+10034
+Man-made Jamming Alarm Clear
+2024
+Door lock relay coil loses power
+10035
+Log Loss Alarm Clear
+2025
+Countdown To Closing
+10036
+Recording abnormal of disk borken alarm clear
+2026
+Multi-card Opening Timeout
+10037
+Video Offline Alarm Clear
+2027
+One Click Lock
+10038
+Recording abnormal of disk full alarm clear
+2028
+Multi-door Interlocking Prohibits Opening
+10040
+Illegal Door Opening
+2029
+Button Alarm Release
+100401
+Door Sensor Timeout
+2030
+Swipe card alarm to cancel
+100402
+Anti-pry Alarm
+2031
+Delay Alarm
+100403
+Cancel Fire Protection
+2032
+Software Alarm
+100404
+No Events
+2033
+Automatic door opening, multi-door interlocking and prohibited opening
+10041
+Normal Door Open
+2034
+Offline Log Upload Completed
+10042
+Door Opening Timeout Alarm
+2037
+Virtual Card Punch-in Event
+10043
+Door Open By Button
+2038
+Door Magnet Opens
+10044
+Authorized Card
+2039
+Door Magnetic Close
+10045
+Illegal Reentry/reappearance
+2040
+Door Lock Open
+10046
+Illegal Card
+2041
+Door Lock Closed
+10047
+Expired Card
+2051
+Attendance Record
+10048
+Invalid Password
+2052
+Operation Log
+10049
+Forced Alarm
+2053
+Attendance Photos
+10050
+Access control server database abnormal
+2054
+Modeling Failed
+10051
+Alarm For Face Recognition
+2055
+Changes in door opening methods
+10052
+High cloud node load alarm
+2057
+Unlocked Successfully
+10053
+Cloud Node Disconnection Alarm
+2058
+Unlock Failed
+10057
+Zone Alarm Clear
+2059
+Public Card
+10058
+Intercom Call Alarm Clear
+2061
+Device Dismantling
+10059
+Intercom Call Alarm
+2062
+Door Magnet Opens Strongly
+10081
+Recording Loss Alarm Clear
+2065
+Incorrect password too many times
+10082
+Video stuttering and alarm suppression
+2066
+Strangers swiped their faces too many times
+10090
+System Abnormal Alarm Clear
+2068
+Illegal Password Exceeded
+10091
+Raid Broken Alarm Clear
+2070
+Delete People
+10092
+Cluster Abnormal Alarm Clear
+21
+IVA Rule7 Alarm
+10093
+Disk Abnormal Alarm Clear
+2100
+Vehicle blacklist alarm
+10094
+Server Abnormal Alarm Clear
+2101
+Traffic authentication failure alarm
+10095
+Mount Taishan Cloud Cluster Abnormal Alarm Clear
+211
+Early-warning
+10097
+Audio signal loss alarm clear
+22
+IVA Rule8 Alarm
+10098
+Audio Abnormal Alarm Clear
+23
+Intelligent analysis rule 9 alarm
+10120
+Stream Abnormal Alarm Clear
+24
+Intelligent analysis rule 10 alarm
+10121
+Contrast Abnormal Alarm Clear
+25
+Intelligent analysis rule 11 alarm
+10122
+Black and white image alarm clear
+26
+Brightness Abnormal Alarm
+10123
+Video Jitter Alarm Clear
+27
+Obscure Video Alarm
+10124
+Stripe Interference Alarm Clear
+28
+Signal Void Alarm
+10130
+The lifespan of the system disk is about to exceed the limit, so please cancel the alarm
+29
+Color Cast Alarm
+10131
+Alarm for system disk lifespan exceeding limit
+3
+Video Loss Alarm
+10150
+Early-warning Rule1 Clear
+30
+Noise Interference Alarm
+10151
+Early-warning Rule2 Clear
+308
+Temperature Difference Alarm
+10152
+Early-warning Rule3 Clear
+309
+Ultra-temperature Alarm
+10153
+Early-warning Rule4 Clear
+31
+Scene Change Alarm
+10154
+No Disk Alarm Clear
+310
+Human Body Temperature Alarm
+10155
+Non-redundant Disk Alarm Clear
+315
+Smoke Alarm
+10156
+Hot spare abnormal alarm clear
+317
+Intelligent Scene 1 Alarm
+10157
+Disk Overload Alarm Clear
+318
+Intelligent Scene 2 Alarm
+10159
+SMART Abnormal Alarm Clear
+319
+Intelligent Scene 3 Alarm
+10162
+Recording Abnormal Alarm Clear
+32
+Screen Freezing Alarm
+10163
+Disk temp abnormal alarm clear
+320
+Intelligent Scene 4 Alarm
+10164
+Array Abnormal Alarm Clear
+33
+PTZ Loss Alarm
+10175
+Elevator control hemisphere elevator alarm suppression
+34
+Man-made Jamming Alarm
+10200
+High cloud load alarm clear
+35
+Log Loss Alarm
+10211
+Early-warning Clear
+36
+Recording abnormal of disk borken alarm
+10308
+Temp Difference Alarm Clear
+37
+Video Offline Alarm
+10309
+Ultra high temp alarm clear
+38
+Recording abnormal of disk full alarm
+10310
+Human body temperature alarm clear
+39
+Plan Triggering
+10315
+Smoke Alarm Edit
+4
+Video Mask Alarm
+10317
+Intelligent Scene 1: Alarm Suppression
+41119
+Overall control server system full alarm
+10318
+Intelligent scene 2 fire alarm
+41120
+Control middleware service exception alarm
+10319
+Intelligent Scene 3: Alarm Suppression
+41150
+Middleware Service Offline
+10320
+Intelligent Scene 4: Alarm Suppression
+412
+Noise Alarm
+10412
+Hubbub Alarm Edit
+5
+Disk Full Alarm
+10515
+The cloud control
+51150
+Middleware Service Online
+10516
+Disconnected
+516
+Connection Establishment
+10517
+Video template damage alarm clear
+517
+Video Template Damage Alarm
+10652
+Forced deletion of video recording alarm
+57
+Zone Alarm
+10653
+Network traffic sudden drop alarm
+6
+Disk Failure Alarm
+10654
+Network traffic soon overrun alarm
+662
+Centralized video recording abnormal alarm
+10655
+Network Traffic Overrun Alarm
+67
+Video Frame Loss Alarm
+10661
+Abnormal Database Operation Alarm
+7
+Port Input Alarm
+10666
+Alarm due to excessive data accumulation and unprocessed messages
+70
+Video disk nearly full alert
+11616
+Video inspection abnormal alarm
+7001
+CPU exceeds threshold alarm
+120
+Stream Abnormal Alarm
+7002
+Disk exceeds threshold alarm
+121
+Contrast Abnormal Alarm
+7003
+Memory exceeds threshold alarm
+122
+Black and white image alarm
+7004
+Memory exceeds the threshold and triggers an alarm
+123
+Video Jitter Alarm
+7005
+Network Below threshold alarm
+124
+Stripe Interference Alarm
+7006
+Network Below the threshold for alarm cancellation
+13
+Intelligent analysis rule 12 alarm 
+7007
+Disk exceeds threshold alarm
+130
+Warning that the lifespan of the system disk is about to exceed the limit
+7008
+Disk exceeds threshold and goes out of alarm
+131
+Alarm for exceeding the lifespan of the system disk
+80000001
+Motherboard Anti-tamper Alarm
+15
+IVA Rule1 Alarm
+80000002
+Break-in Alarm
+150
+Early-warning Rule1
+80000003
+External card reader anti-tamper alarm
+151
+Early-warning Rule2
+81
+Recording Data Loss Alarm
+152
+Early-warning Rule3
+82
+Video lag alarm
+153
+Early-warning Rule4
+888
+Intercom Alarm from the Intercom Terminal
+154
+No Disk Alarm
+9
+Illegal Login
+155
+No Redundant Disk Alarm
+90
+System Abnormal Alarm
+156
+Hot Spare Abnormal Alarm
+91
+Raid Damage Alarm
+157
+Disk Overload Alarm
+92
+Cluster Abnormal Alarm
+159
+Smart Detection Abnormal Alarm
+93
+Disk Abnormal Alarm
+16
+IVA Rule2 Alarm
+94
+Server Abnormal Alarm
+162
+Recording Abnormal Alarm
+95
+Mount Taishan Cloud Cluster Abnormal Alarm
+163
+Disk Temp Abnormal Alarm
+97
+Audio Signal Loss Alarm
+164
+Array Abnormal Alarm
+98
+Audio Signal Abnormal Alarm
+
+Response：
+{
+    "content": [
+          {
+            "dtTime": "2025-09-12 17:22:45",
+            "iEvent": 2,
+            "iEventSub": -1,
+            "sAlarmEventName": "Video Motion Alarm",
+            "sAlarmKey": "f545310312f74de5bda789382e68f46d_0_2_0_0_2509120517224444",
+            "sAlarmLevelId": "two-level-alarm-20181201",
+            "sAlarmLevelName": "High Level Alarm",
+            "sDeviceId": "07ccd60e-a1cb-4df8-b84a-210a2c7307fd",
+            "sDeviceName": "NVR_002",
+            "sDeviceType": "5",
+            "sId": "2d25b8fa04744c3cbbdbab750777abdc"
+        }
+    ],
+    "count": 2,
+    "statusCode": "API-COMMON-INF-OK",
+    "statusMessage": "Success"
+}
+Video download request
+Interface URL address：
+http://IP:PORT/pangu/sdkServer/deviceSetting/downloadVideo
+Interface calling method：
+Post
+Content-Type：
+application/json
+Input parameter definition
+Parameter name
+Type
+Description
+Is it required
+channelSid
+String
+channel sId (Obtain the sId field from the result returned by querying channel device information in section 1.2)
+yes
+startTime
+String
+Video recording start time(video recording duration is limited to within two hours;  format as shown in the request example)
+yes
+endTime
+String
+End time of recording
+(format as shown in the request example)
+(The interval between the end time and start time must not exceed two hours)
+yes
+storageType
+Int
+Storage Type (0: Centralized Storage, 1: Front-end Storage)
+If storageType is not provided, both centralized storage and front-end storage will be queried, and whichever is found will be returned.
+No
+
+Request example：
+{  "channelSid": "7e420eeb-ea4d-47ff-99c7-0135870e2c42",  "startTime": "2025-08-29 13:00:00",  "endTime": "2025-08-29 13:00:30"}
+Output parameter definition
+Parameter name
+Type
+Description
+statusCode
+String
+Whether the request was successful
+("API-COMMON-INF-OK" means success; all others mean failure)
+statusMessage
+String
+Return status information
+count
+Int
+The query returns the total number
+content
+String
+Return the URL of the downloaded file  (Only one file can be downloaded at a time.)
+
+Return：
+{
+  "content": "https://127.0.0.1:8102/http_vodsvr/download.py?type=download&client_sup_id=712cea1ad36048b08eb2aaffc85fe454&client_sup_ip=1.1.2.1&client_sup_port=8000&host_id=23322572e50f483d83e8a233ad154b9d&ch=0&start_time=1756443600&end_time=1756443630&convert_type=1&dev_id=712cea1ad36048b08eb2aaffc85fe454&dev_sup_id=712cea1ad36048b08eb2aaffc85fe454",
+  "count": 0,
+  "statusCode": "API-COMMON-INF-OK",
+  "statusMessage": "Success"
+}

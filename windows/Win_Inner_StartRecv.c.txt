@@ -1,0 +1,114 @@
+// Windows x64 SDK 5.5.0.0, RVA 0x2f8170, inferred pseudocode, angr 10.0.9
+extern unsigned long long g_1807715c0;
+
+int sub_1802f8170(unsigned int *a0, char *a1, char *a2)
+{
+    char *iter;  // rdi
+    unsigned long long v22;  // rcx
+    unsigned long long v23;  // rcx
+    char *node;  // rdi
+    unsigned long long v25;  // rcx
+    char *iter1;  // rdi
+    unsigned long long v27;  // rcx
+    char v0;  // [bp-0x3c8]
+    long long v1;  // [bp-0x3a8]
+    long long v2;  // [bp-0x3a0]
+    char *iter2;  // [bp-0x398]
+    unsigned int v4;  // [bp-0x388]
+    char v5;  // [bp-0x384], Other Possible Types: unsigned int
+    unsigned int v6;  // [bp-0x380]
+    char v7;  // [bp-0x27d]
+    int v8;  // [bp-0x26c]
+    unsigned int v9;  // [bp-0x254]
+    unsigned int v10;  // [bp-0x250]
+    unsigned int v11;  // [bp-0x240]
+    unsigned int v12;  // [bp-0x98]
+    unsigned int v13;  // [bp-0x90]
+    char v14;  // [bp-0x8c]
+    unsigned int v15;  // [bp-0x88]
+    char v16[64];  // [bp-0x68]
+    unsigned long long v17;  // [bp-0x28]
+    char *j;  // [bp+0x10]
+    char *l;  // [bp+0x18]
+
+    l = a2;
+    j = a1;
+    v17 = g_1807715c0 ^ &v0;
+    if (!a0)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\NetSdkClient_mini.cpp", "Inner_StartRecv", 983);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\NetSdkClient_mini.cpp", "Inner_StartRecv", 983);
+    }
+    else if (!j)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\NetSdkClient_mini.cpp", "Inner_StartRecv", 984);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\NetSdkClient_mini.cpp", "Inner_StartRecv", 984);
+    }
+    else
+    {
+        v4 = 0;
+        iter = &v5;
+        for (v22 = 748; v22; iter += 1)
+        {
+            v22 -= 1;
+            *iter = 0;
+        }
+        v4 = 752;
+        iter2 = &v5;
+        for (v23 = 320; v23; j += 1)
+        {
+            v23 -= 1;
+            *iter2 = *j;
+            iter2 += 1;
+        }
+        v11 = 1;
+        if (v10 == 1)
+        {
+            v13 = 0;
+            node = &v14;
+            for (v25 = 28; v25; node += 1)
+            {
+                v25 -= 1;
+                *node = 0;
+            }
+            if (sub_18000b210(*a0, &v13, 32) == 0xffffffff)
+                return sub_18046fbb0(v17 ^ &v0);
+            v5 = v15;
+        }
+        v12 = 0xffffffff;
+        if (v10 == 0x100)
+        {
+            if (v8 == 1 || v8 >= 6)
+            {
+                v9 = 1;
+                *(int *)&v1 = v8;
+                sub_18043b9b0("Inner_StartRecv connect three stream, StreamNo use sub stream, DevIp=%s, LogonID=%d, ChNo=%d, NetMode=%d", &v7, v5, v6, v1);
+            }
+            else
+            {
+                sub_18000cf90(268435468);
+                sub_18043ba70();
+                sub_18043ba90();
+                sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\NetSdkClient_mini.cpp", "Inner_StartRecv", 1006);
+                *(int *)&v2 = v8;
+                *(unsigned int *)&v1 = v10;
+                sub_18043bb70("[Inner_StartRecv] three stream only support tcp or rtp stream, DevIp=%s, LogonID=%d, ChNo=%d, flag=%d, mode=%d", &v7, v5, v6, v1, v2);
+                goto LABEL_1802f8416;
+            }
+        }
+        iter1 = &v16[0];
+        for (v27 = 56; v27; l += 1)
+        {
+            v27 -= 1;
+            *iter1 = *l;
+            iter1 += 1;
+        }
+        v12 = sub_1802f0200(sub_1802ee370(0), a0, &v4, v16, 0);
+LABEL_1802f8416:
+    }
+    return sub_18046fbb0(v17 ^ &v0);
+}

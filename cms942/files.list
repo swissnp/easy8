@@ -1,0 +1,13 @@
+meta/setup.bin
+meta/setup.template
+meta/setup.json
+meta/files.bin
+meta/files.template
+meta/files.json
+embedded/uninstaller.exe
+embedded/script.bin
+embedded/script.ps
+embedded/images/small1.bmp
+embedded/images/large1.bmp
+data/{tmp}/sdkserver-server.zip
+data/{tmp}/sdkserver-server.zip---------

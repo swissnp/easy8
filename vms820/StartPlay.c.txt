@@ -1,0 +1,638 @@
+typedef struct st_8916c_4 {
+    struct st_8916c_4 *field_0;
+    unsigned long long field_8;
+    char padding_10[7];
+    char field_17;
+    char padding_18[1416];
+    unsigned long long field_5a0;
+    char padding_5a8[7];
+    char field_5af;
+} st_8916c_4;
+
+typedef struct st_8916c_5 {
+    struct st_8916c_6 *field_0;
+    char padding_8[24];
+    struct st_8916c_4 *field_20;
+    unsigned long long field_28;
+    char padding_30[7];
+    char field_37;
+    char padding_38[1416];
+    unsigned long long field_5c0;
+    char padding_5c8[7];
+    char field_5cf;
+} st_8916c_5;
+
+typedef struct st_8916c_3 {
+    struct st_8916c_1 *field_0;
+    char padding_8[8];
+    struct st_8916c_1 *field_10;
+} st_8916c_3;
+
+typedef struct st_8916c_1 {
+    unsigned long long field_0;
+    struct st_8916c_2 *field_8;
+    struct st_8916c_3 *field_10;
+} st_8916c_1;
+
+typedef struct st_8916c_9 {
+    uint128_t field_0;
+    unsigned long long field_10;
+} st_8916c_9;
+
+typedef struct st_8916c_7 {
+    unsigned long long field_0;
+    unsigned long long field_8;
+    unsigned long long field_10;
+    struct st_8916c_5 *field_18;
+} st_8916c_7;
+
+typedef struct st_8916c_0 {
+    unsigned long long field_0;
+    unsigned long long field_8;
+    unsigned long long field_10;
+    char padding_18[8];
+    unsigned long long field_20;
+    char padding_28[8];
+    unsigned long long field_30;
+} st_8916c_0;
+
+typedef struct st_8916c_8 {
+    uint128_t field_0;
+    uint128_t field_10;
+    uint128_t field_20;
+    unsigned long long field_2f;
+    unsigned long long field_37;
+} st_8916c_8;
+
+typedef struct st_8916c_10 {
+    unsigned long long field_0;
+    unsigned long long field_8;
+    unsigned long long field_10;
+    char padding_18[8];
+    uint128_t field_20;
+    unsigned long long field_30;
+} st_8916c_10;
+
+typedef struct st_8916c_2 {
+    unsigned long long field_0;
+} st_8916c_2;
+
+typedef struct st_8916c_6 {
+    struct st_8916c_2 *field_0;
+} st_8916c_6;
+
+extern unsigned long long g_200008;
+
+unsigned long long CLS_P2PV3Channel::StartPlay(st_8916c_5 *a0, unsigned long a1, unsigned long a2)
+{
+    unsigned long v50;  // x8
+    unsigned long long v51;  // x8
+    st_8916c_9 *ptr;  // x0
+    st_8916c_9 *ptr1;  // x0
+    st_8916c_9 *ptr2;  // x0
+    st_8916c_9 *v63;  // x0
+    unsigned long long v64;  // x22
+    unsigned long long v65;  // x0
+    st_8916c_4 *v67;  // x23
+    unsigned long v68;  // x8
+    unsigned long long n;  // x19
+    st_8916c_7 *v52;  // x0
+    st_8916c_4 *v70;  // x22
+    unsigned long v71;  // x8
+    unsigned long long v72;  // 4109
+    unsigned long long *v73;  // x25
+    unsigned long long v74;  // x26
+    unsigned long long v75;  // w9
+    unsigned long v76;  // cc_dep1
+    unsigned long long v77;  // 4103
+    unsigned long long v78;  // 4103
+    st_8916c_9 *v79;  // x0
+    st_8916c_8 *v53;  // x19
+    unsigned long long v80;  // x8
+    st_8916c_0 **v81;  // x0
+    st_8916c_0 *v82;  // x19
+    st_8916c_10 *v83;  // x0
+    st_8916c_0 **v84;  // x0
+    st_8916c_0 *v85;  // x19
+    st_8916c_10 *v86;  // x0
+    unsigned long long v88;  // x0
+    unsigned long long v89;  // x8
+    st_8916c_9 *v54;  // x0
+    unsigned long long v90;  // x8
+    st_8916c_1 *v92;  // x8
+    unsigned long v93;  // x8
+    unsigned long v94;  // x8
+    st_8916c_9 *v55;  // x0
+    unsigned long long v56;  // w9
+    unsigned long v57;  // cc_dep1
+    unsigned long long v58;  // 4103
+    unsigned long long v59;  // 4103
+    unsigned long long *v0;  // [bp-0x378]
+    unsigned long long v1;  // [bp-0x370]
+    unsigned long long v2;  // [bp-0x368]
+    char v3[3];  // [bp-0x360]
+    char v4[20];  // [bp-0x35d]
+    char *v5;  // [bp-0x349]
+    char v6[8];  // [bp-0x348]
+    char v7[4];  // [bp-0x340]
+    unsigned long long v8;  // [bp-0x33c]
+    char *v9;  // [bp-0x331]
+    unsigned long v10;  // [bp-0x330]
+    unsigned long long v11;  // [bp-0x319]
+    char v12[23];  // [bp-0x318]
+    unsigned long long v13;  // [bp-0x301]
+    char v14[23];  // [bp-0x300]
+    unsigned long long v15;  // [bp-0x2e9]
+    long long v16;  // [bp-0x2e8]
+    unsigned long long v17;  // [bp-0x2d1]
+    char v18[11];  // [bp-0x2d0]
+    unsigned long long v19;  // [bp-0x2c5]
+    unsigned long long v20;  // [bp-0x2b9]
+    char v21[23];  // [bp-0x2b8]
+    unsigned long long v22;  // [bp-0x2a1]
+    uint128_t v23;  // [bp-0x2a0]
+    unsigned long v24;  // [bp-0x290]
+    uint128_t v25;  // [bp-0x280]
+    unsigned long v26;  // [bp-0x270]
+    uint128_t v27;  // [bp-0x260]
+    unsigned long v28;  // [bp-0x250]
+    uint128_t v29;  // [bp-0x240]
+    unsigned long v30;  // [bp-0x230]
+    uint128_t v31;  // [bp-0x220], Other Possible Types: unsigned int
+    unsigned long v32;  // [bp-0x210]
+    uint128_t v33;  // [bp-0x200]
+    unsigned long v34;  // [bp-0x1f0]
+    uint128_t v35;  // [bp-0x1e0], Other Possible Types: unsigned long
+    unsigned long v36;  // [bp-0x1d0]
+    unsigned long long v37;  // [bp-0x1c9]
+    char i[8];  // [bp-0x1c0], Other Possible Types: st_8916c_1 *
+    unsigned long v39;  // [bp-0x1b8], Other Possible Types: unsigned long long
+    unsigned long long iter;  // [bp-0x1b0]
+    unsigned long long v41;  // [bp-0x1a9]
+    unsigned long long v42;  // [bp-0x1a0]
+    unsigned long long v43;  // [bp-0x190]
+    unsigned long long v44;  // [bp-0x190]
+    unsigned long long v45;  // [bp-0x189]
+    st_8916c_7 *v46;  // [bp-0x188]
+    unsigned long v47;  // [bp-0x78]
+    char *v48;  // [bp-0x10]
+    char v49;  // [bp+0x0]
+
+    v48 = &v49;
+    v47 = g_200008;
+    v50 = a0->field_5cf;
+    if (!(v50 >> 31 & 1))
+        v51 = v50 & 0xff;
+    else
+        v51 = a0->field_5c0;
+    if (!v51)
+    {
+        v52 = operatornew(32);
+        v52->field_0 = 1203296;
+        v52->field_8 = 568544;
+        v52->field_10 = 0;
+        v52->field_18 = a0;
+        v46 = v52;
+        v22 = 10;
+        strcpy(v21, "{\"file\": \"");
+        v53 = operatornew(64);
+        *(unsigned long long *)((char *)&v53->field_20 + 15) = 8102084780677754478;
+        v53->field_10 = 0x5f4b44535032502f5032502f6b726f77;
+        v53->field_20 = 0x6e61686333767032705f736c632f3356;
+        v53->field_0 = 0x656d61724644542f2e2e2f2e2e2f2e2e;
+        *((char *)&v53->field_2f + 7) = 0;
+        v54 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(v21, v53, 55);
+        v24 = v54->field_10;
+        v23 = v54->field_0;
+        memset(v54, 0, 24);
+        v20 = 11;
+        strncpy(&v18[7], "\": \"", 4);
+        strncpy(v18, "\",\"line\"", 8);
+        v19 = 0;
+        v55 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(&v23, v18, 11);
+        v26 = v55->field_10;
+        v25 = v55->field_0;
+        memset(v55, 0, 24);
+        std::__1::to_string(1724);
+        v56 = (int)v17;
+        v57 = v56;
+        if (v56 < 0)
+        {
+            v58 = arm64g_calculate_condition(179, v57, 0, 0);
+            if (!(v58 & 1))
+                goto LABEL_892e2;
+LABEL_892e1:
+        }
+        else
+        {
+            v59 = arm64g_calculate_condition(179, v57, 0, 0);
+            if (v59 & 1)
+                goto LABEL_892e1;
+LABEL_892e2:
+        }
+        ptr = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append();
+        v28 = ptr->field_10;
+        v27 = ptr->field_0;
+        memset(ptr, 0, 24);
+        v15 = 16;
+        strcpy(v14, "\", \"function\": \"");
+        ptr1 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(&v27, v14, 16);
+        v30 = ptr1->field_10;
+        v29 = ptr1->field_0;
+        memset(ptr1, 0, 24);
+        v13 = 9;
+        strcpy(v12, "StartPlay");
+        ptr2 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(&v29, v12, 9);
+        v32 = ptr2->field_10;
+        v31 = ptr2->field_0;
+        memset(ptr2, 0, 24);
+        v11 = 2;
+        *(unsigned short *)&v10 = 32034;
+        *((char *)&v10 + 2) = 0;
+        v63 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(&v31, &v10, 2);
+        v34 = v63->field_10;
+        v33 = v63->field_0;
+        memset(v63, 0, 24);
+        v41 = 11;
+        strncpy(&i[7], "Task", 4);
+        strncpy(i, "AddLoopT", 8);
+        *((char *)&v39 + 3) = 0;
+        v37 = 0;
+        *(char *)&v35 = 0;
+        v64 = TaskPool::GetModuleFun(i, &v35);
+        if (v37 >= 0)
+        {
+            if (v41 < 0)
+                goto LABEL_89434;
+LABEL_8941c:
+            if (v64)
+                v64();
+        }
+        else
+        {
+            operatordelete(v35);
+            if (v41 >= 0)
+                goto LABEL_8941c;
+LABEL_89434:
+            operatordelete(*(uint64_t *)i);
+            if (v64)
+                v64();
+        }
+        if ((char)*(char *)((void*)&v34 + 7) >= 0)
+        {
+            if (v11 < 0)
+                goto LABEL_894f4;
+LABEL_89464:
+            if ((char)*(char *)((void*)&v32 + 7) < 0)
+                goto LABEL_89504;
+LABEL_8946c:
+            if (v13 < 0)
+                goto LABEL_89514;
+LABEL_89474:
+            if ((char)*(char *)((void*)&v30 + 7) < 0)
+                goto LABEL_89524;
+            goto LABEL_8947c;
+        }
+        else
+        {
+            operatordelete(*(unsigned long long *)&v33);
+            if (v11 >= 0)
+                goto LABEL_89464;
+LABEL_894f4:
+            operatordelete(v10);
+            if ((char)*(char *)((void*)&v32 + 7) >= 0)
+                goto LABEL_8946c;
+LABEL_89504:
+            operatordelete(*(unsigned long long *)&v31);
+            if (v13 >= 0)
+                goto LABEL_89474;
+LABEL_89514:
+            operatordelete(*(uint64_t *)v12);
+            if ((char)*(char *)((void*)&v30 + 7) >= 0)
+            {
+LABEL_8947c:
+                if (v15 < 0)
+                    goto LABEL_89534;
+                goto LABEL_89484;
+            }
+            else
+            {
+LABEL_89524:
+                operatordelete(*(unsigned long long *)&v29);
+                if (v15 >= 0)
+                {
+LABEL_89484:
+                    if ((char)*(char *)((void*)&v28 + 7) < 0)
+                        goto LABEL_89544;
+                    goto LABEL_8948c;
+                }
+                else
+                {
+LABEL_89534:
+                    operatordelete(*(uint64_t *)v14);
+                    if ((char)*(char *)((void*)&v28 + 7) >= 0)
+                    {
+LABEL_8948c:
+                        if (v17 < 0)
+                            goto LABEL_89554;
+                        goto LABEL_89494;
+                    }
+                    else
+                    {
+LABEL_89544:
+                        operatordelete(*(unsigned long long *)&v27);
+                        if (v17 >= 0)
+                        {
+LABEL_89494:
+                            if ((char)*(char *)((void*)&v26 + 7) < 0)
+                                goto LABEL_89564;
+                            goto LABEL_8949c;
+                        }
+                        else
+                        {
+LABEL_89554:
+                            operatordelete(v16);
+                            if ((char)*(char *)((void*)&v26 + 7) >= 0)
+                            {
+LABEL_8949c:
+                                if (v20 < 0)
+                                    goto LABEL_89574;
+                                goto LABEL_894a4;
+                            }
+                            else
+                            {
+LABEL_89564:
+                                operatordelete(*(unsigned long long *)&v25);
+                                if (v20 >= 0)
+                                {
+LABEL_894a4:
+                                    if ((char)*(char *)((void*)&v24 + 7) < 0)
+                                        goto LABEL_89584;
+                                }
+                                else
+                                {
+LABEL_89574:
+                                    operatordelete(*(uint64_t *)v18);
+                                    if ((char)*(char *)((void*)&v24 + 7) < 0)
+                                    {
+LABEL_89584:
+                                        operatordelete(*(unsigned long long *)&v23);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        operatordelete(v53);
+        if (v22 < 0)
+            operatordelete(*(uint64_t *)v21);
+        v65 = v46;
+        if (&v42 == v65)
+        {
+            (*(long long *)(*(long long *)v65 + 32))();
+        }
+        else if (v65)
+        {
+            (*(long long *)(*(long long *)v65 + 40))();
+        }
+    }
+    v67 = &a0->field_20;
+    v42 = 0;
+    v43 = 0;
+    v68 = a0->field_37;
+    if (!(v68 >> 31 & 1))
+    {
+        n = v68 & 0xff;
+        v70 = v67;
+    }
+    else
+    {
+        v70 = a0->field_20;
+        n = a0->field_28;
+    }
+    v71 = n + 1;
+    v72 = arm64g_calculate_condition(0x22, v71, 16, 0);
+    if (!(v72 & 1))
+    {
+        if (23 > v71)
+        {
+            v73 = &v42;
+            *((char *)&v43 + 7) = n;
+            if (!n)
+                goto LABEL_89614;
+        }
+        else
+        {
+            v74 = n + 0x11 & 0xfffffffffffffff0;
+            v73 = operatornew(v74);
+            v43 = v74 | 0x8000000000000000;
+            v42 = CONCAT(n, v73);
+        }
+        _memcpy(v73, v70, n);
+LABEL_89614:
+        *((char *)v73 + n) = 0;
+        std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(&v42, "|", 1);
+        std::__1::to_string(1);
+        v75 = (int)v41;
+        v76 = v75;
+        if (v75 < 0)
+        {
+            v77 = arm64g_calculate_condition(179, v76, 0, 0);
+            if (!(v77 & 1))
+                goto LABEL_89652;
+LABEL_89651:
+        }
+        else
+        {
+            v78 = arm64g_calculate_condition(179, v76, 0, 0);
+            if (v78 & 1)
+                goto LABEL_89651;
+LABEL_89652:
+        }
+        v79 = std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append();
+        v36 = v79->field_10;
+        v35 = v79->field_0;
+        memset(v79, 0, 24);
+        if (v41 < 0)
+        {
+            operatordelete(*(uint64_t *)i);
+            if ((char)*(char *)((void*)&v43 + 7) < 0)
+            {
+LABEL_897cc:
+                operatordelete(v42);
+            }
+        }
+        else if ((char)*(char *)((void*)&v43 + 7) < 0)
+        {
+            goto LABEL_897cc;
+        }
+        v45 = 10;
+        strcpy(&v42, "SharedAuth");
+        v41 = 4;
+        strcpy(i, "true");
+        Param::GetParam(&v42, &v35, i);
+        if (v41 < 0)
+        {
+            operatordelete(*(uint64_t *)i);
+            if (v45 < 0)
+            {
+LABEL_897e8:
+                operatordelete(v42);
+            }
+        }
+        else if (v45 < 0)
+        {
+            goto LABEL_897e8;
+        }
+        v80 = *(char *)((void*)&v34 + 7);
+        if ((char)v80 < 0)
+            v80 = *(unsigned long long *)((void*)&v33 + 8);
+        if (v80 == 4 && !std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::compare(&v33, 0, -0x1, "true", 4))
+            (*(long long *)a0->field_0)();
+        v39 = 0;
+        iter = 0;
+        i = &v39;
+        *((char *)&v43 + 7) = 9;
+        strcpy(&v42, "ChannelId");
+        v81 = std::__1::__tree<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>, std::__1::__map_value_compare<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>, std::__1::less<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, true>, std::__1::allocator<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>>>::__find_equal<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>(&i, &v31, &v42);
+        v82 = *v81;
+        if (!v82)
+        {
+            v83 = operatornew(80);
+            v82 = v83;
+            *(uint128_t *)&v82->field_20 = v42;
+            v44 = 0;
+            v42 = 0;
+            v82->field_30 = v43;
+            memset(v82 + 1, 0, 24);
+            v82->field_0 = 0;
+            v82->field_8 = 0;
+            v82->field_10 = *(unsigned long long *)&v31;
+            *v81 = v83;
+            if (v39)
+                i = v39;
+            std::__1::__tree_balance_after_insert<std::__1::__tree_node_base<void*>*>(v39);
+            iter += 1;
+            v43 = v44;
+        }
+        std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::operator=(v82 + 1, v67);
+        if ((char)*(char *)((void*)&v43 + 7) < 0)
+            operatordelete(v42);
+        *((char *)&v43 + 7) = 12;
+        strncpy(&v42 + 1, "eStr", 4);
+        strncpy(&v42, "ParamTyp", 8);
+        *((char *)&(&v42)[1] + 4) = 0;
+        v84 = std::__1::__tree<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>, std::__1::__map_value_compare<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>, std::__1::less<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, true>, std::__1::allocator<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, void*>>>::__find_equal<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>(&i, &v31, &v42);
+        v85 = *v84;
+        if (!v85)
+        {
+            v86 = operatornew(80);
+            v85 = v86;
+            *(uint128_t *)&v85->field_20 = v42;
+            v44 = 0;
+            v42 = 0;
+            v85->field_30 = v43;
+            memset(v85 + 1, 0, 24);
+            v85->field_0 = 0;
+            v85->field_8 = 0;
+            v85->field_10 = *(unsigned long long *)&v31;
+            *v84 = v86;
+            if (i->field_0)
+                i = i->field_0;
+            std::__1::__tree_balance_after_insert<std::__1::__tree_node_base<void*>*>(v39);
+            iter += 1;
+            v43 = v44;
+        }
+        std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::operator=(v85 + 1, &v33);
+        if ((char)*(char *)((void*)&v43 + 7) < 0)
+            operatordelete(v42);
+        CLS_P2PV3User::GetTaskCallBack(CLS_Singleton<CLS_P2PV3User>::GetInstance());
+        v88 = v46;
+        if (v88)
+        {
+            v9 = (char *)12;
+            strncpy(v7, "skId", 4);
+            strncpy(v6, "UploadTa", 8);
+            v8 = 0;
+            v5 = (char *)7;
+            strncpy(v3, "succ", 4);
+            strcpy(v4, "cess");
+            v1 = 0;
+            v2 = 0;
+            v0 = &v1;
+            if (i == &v39)
+            {
+                v31 = 20;
+            }
+            else
+            {
+                do
+                {
+                    std::__1::__tree<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, std::__1::__map_value_compare<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, std::__1::less<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, true>, std::__1::allocator<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>>>::__emplace_hint_unique_key_args<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, const std::__1::pair<const std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>&>(&v0, &v1, &i[1].field_8, &i[1].field_8);
+                    v89 = i->field_8;
+                    if (i->field_8)
+                    {
+                        do
+                        {
+                            v90 = v89;
+                            i = v90;
+                            v89 = *(long long *)v90;
+                        } while (*(long long *)v90);
+                    }
+                    else
+                    {
+                        v92 = i;
+                        v93 = &v92->field_10;
+                        if (v92->field_10->field_0 == i)
+                        {
+                            i = v92->field_10;
+                        }
+                        else
+                        {
+                            do
+                            {
+                                v94 = v93;
+                                i = *(long long *)(*(long long *)v94 + 16);
+                                v93 = *(long long *)v94 + 16;
+                            } while (i->field_0 != *(long long *)v94);
+                        }
+                    }
+                } while (i != &v39);
+                v88 = v46;
+                v31 = 20;
+                if (!v88)
+                    goto LABEL_8a6ac;
+            }
+            (*(long long *)(*(long long *)v88 + 48))();
+        }
+        else
+        {
+            std::__1::__tree<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, std::__1::__map_value_compare<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, std::__1::less<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>, true>, std::__1::allocator<std::__1::__value_type<std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>>>>::destroy(&i, v39);
+            if ((char)*(char *)((void*)&v34 + 7) < 0)
+            {
+                operatordelete(*(unsigned long long *)&v33);
+                if ((char)*(char *)((void*)&v36 + 7) < 0)
+                {
+LABEL_89c80:
+                    operatordelete(*(unsigned long long *)&v35);
+                }
+            }
+            else if ((char)*(char *)((void*)&v36 + 7) < 0)
+            {
+                goto LABEL_89c80;
+            }
+            if (g_200008 == v47)
+                return 0xfffffffe;
+            v88 = ___stack_chk_fail();
+LABEL_8a6ac:
+            std::__1::__throw_bad_function_call(v88);
+        }
+    }
+    else
+    {
+        std::__1::__basic_string_common<true>::__throw_length_error(&v42);
+    }
+    __debugbreak();
+}

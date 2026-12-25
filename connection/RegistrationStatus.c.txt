@@ -1,0 +1,32 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x2c1ae0. angr 10.0.9. Inferred pseudocode only.
+int CLS_QueryChan::InnerGetRegDevCount(unsigned int *a0, unsigned int *a1, unsigned int a2)
+{
+    unsigned int v0;  // [bp-0x2c]
+    unsigned int v1;  // [bp-0xc]
+
+    v0 = a2;
+    v1 = 0xffffffff;
+    a0[139] = 0;
+    v1 = CLS_QueryChan::InnerSendGetDevCountProtocol(a0);
+    if (v1)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "InnerGetRegDevCount", 655);
+        api_sdk_err_buf_msg_unlock("[CLS_QueryChan::InnerGetRegDevCount]InnerSendGetDevCountProtocol fail!");
+        return v1;
+    }
+    v1 = CLS_QueryChan::InnerWaitResultOfQuery(a0, 5000);
+    if (v1)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "InnerGetRegDevCount", 663);
+        api_sdk_err_buf_msg_unlock("[CLS_QueryChan::InnerGetRegDevCount]InnerWaitResultOfQuery fail!");
+        return v1;
+    }
+    if (a1)
+        *a1 = a0[138];
+    v1 = a0[138];
+    return v1;
+}

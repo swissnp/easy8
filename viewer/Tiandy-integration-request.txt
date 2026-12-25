@@ -1,0 +1,11 @@
+Subject: EasyLive Plus account integration for a macOS viewer
+
+Hello Tiandy Support,
+
+I am building a personal macOS Apple Silicon viewer for my TC-R3120 SPEC I/B/V3.0. I want to link my existing EasyLive Plus account inside my own application, list my linked recorder, and preview only channel 1 using its substream.
+
+Does Tiandy offer a partner SDK or documented account authorization flow for this use? Please send the enrollment steps, client registration requirements, macOS arm64 SDK and a minimal account login and device listing example if available.
+
+I also need a direct-only media policy. Cloud signaling is fine, but the client must refuse relayed video before preview and on reconnection. Does this recorder support that policy, and which API reports the selected media route?
+
+Thank you.

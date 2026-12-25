@@ -1,0 +1,48 @@
+// Windows x64 SDK 5.5.0.0, RVA 0x2f0200, inferred pseudocode, angr 10.0.9
+int sub_1802f0200(long long a0, unsigned int *a1, unsigned int *a2, char *a3, unsigned int a4)
+{
+    long long v8;  // r9
+    char *iter;  // rdi
+    unsigned long long v10;  // rcx
+    long long v11;  // rsi
+    unsigned int v12;  // eax
+    long long v13;  // rax
+    char *v0;  // [bp-0x98], Other Possible Types: long long
+    long long v1;  // [bp-0x90]
+    long long v2;  // [bp-0x80]
+    long long v3;  // [bp-0x68]
+    unsigned int v4;  // [bp-0x60]
+    char v5;  // [bp-0x58]
+    char *i;  // [bp+0x20]
+
+    i = a3;
+    v4 = 0xffffffff;
+    v0 = &v4;
+    v8 = _INSERT(a3, 0, 1);
+    v3 = sub_1802ee520(a0, a2[1], 0, v8, v0);
+    if (!v3)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_ServerList_mini.cpp", "CLS_ServerList::StartRecv", 1070);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_ServerList_mini.cpp", "CLS_ServerList::StartRecv", 1070);
+        return v4;
+    }
+    iter = &v5;
+    for (v10 = 56; v10; i += 1)
+    {
+        v10 -= 1;
+        *iter = *i;
+        iter += 1;
+    }
+    *(unsigned int *)&v0 = a4;
+    v4 = sub_1802e2b90(v3, a1, a2, &v5, v0);
+    v11 = sub_18024d400(v3);
+    v12 = sub_1802da580(v3);
+    v13 = sub_18024d3e0(v3);
+    *(unsigned int *)&v2 = v12;
+    *(unsigned int *)&v1 = a2[78];
+    *(unsigned int *)&v0 = a2[77];
+    sub_18043b9b0("[CLS_ServerList::StartRecv]iRet=%d, recvid=%d, chanNo=%d, stream=%d, flag=%d, ip=%s, port=%d, factoryId=%s.", v4, *a1, a2[2], v0, v1, v13, v2, v11);
+    return v4;
+}

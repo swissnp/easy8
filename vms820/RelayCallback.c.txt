@@ -1,0 +1,78 @@
+typedef struct st_d938_0 {
+    unsigned long long field_0;
+    struct st_d938_0 *field_8;
+    struct st_d938_0 *field_c;
+    unsigned int field_14;
+    char padding_18[27];
+    char field_33;
+    char padding_34[4];
+    struct st_d938_0 *field_38;
+    char padding_40[56];
+    long long field_78;
+} st_d938_0;
+
+extern unsigned long long g_100010;
+
+unsigned long long _p2p_rtmp_stream_cb(st_d938_0 *a0, st_d938_0 *a1, unsigned long long a2)
+{
+    unsigned long long v4;  // w0
+    long long v5;  // x2
+    unsigned long long v6;  // 4114
+    unsigned long long v0;  // [bp-0x30]
+    unsigned long v1;  // [bp-0x28]
+    char *v2;  // [bp-0x10]
+    char v3;  // [bp+0x0]
+
+    v2 = &v3;
+    v1 = g_100010;
+    if (!a0)
+    {
+        v0 = "node";
+        v5 = 955;
+    }
+    else if (!a0->field_8)
+    {
+        v0 = "client";
+        v5 = 957;
+    }
+    else if (!a1)
+    {
+        v0 = "data";
+        v5 = 958;
+    }
+    else if (a2 <= 32)
+    {
+        v0 = "len > sdv_frame_head_len";
+        v5 = 959;
+    }
+    else if (*(int *)((char *)&a1->field_8 + 4) || (char)a1->field_8 != 0xff)
+    {
+        v6 = arm64g_calculate_condition(0x11, _p2p_cli_relay_add(*(long long *)&a0->field_8->padding_40[48], 1, *(int *)((char *)&a0->field_c + 4)) & 0xffffffff, 1, 0);
+        if (v6 & 1)
+            v4 = (unsigned int)a2;
+        else
+            v4 = 0xffffffff;
+        if (g_100010 == v1)
+            return v4;
+        ___stack_chk_fail();
+    }
+    else if (a2 != 53)
+    {
+        v0 = "len == 53";
+        v5 = 962;
+    }
+    else if (*(long long *)a0->padding_34)
+    {
+        (*(long long *)a0->padding_34)();
+    }
+    else
+    {
+        if (g_100010 == v1)
+            return 53;
+        ___stack_chk_fail();
+    }
+    _p2p_log(4, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", v5, "p2p_rtmp_stream_cb", "assert failed: %s\n");
+    if (g_100010 == v1)
+        return 0xffffffff;
+    ___stack_chk_fail();
+}

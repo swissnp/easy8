@@ -1,0 +1,151 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x2befae. angr 10.0.9. Inferred pseudocode only.
+typedef struct st_6befae_0 {
+    char padding_0[304];
+    char field_130;
+    char padding_131[31];
+    char field_150;
+    char padding_151[67];
+    char field_194;
+    char padding_195[15];
+    char field_1a4;
+    char padding_1a5[15];
+    char field_1b4;
+    char padding_1b5[31];
+    char field_1d4;
+    char padding_1d5[63];
+    unsigned int field_214;
+    unsigned int field_218;
+} st_6befae_0;
+
+extern long long g_a9c442;
+
+unsigned int CLS_QueryChan::ActiveConnectNvsByReg(st_6befae_0 *a0, char *a1)
+{
+    char *v22;  // r13
+    unsigned long long i;  // rbx
+    unsigned long v24;  // rdx
+    char *j;  // rbx
+    char v0;  // [bp-0x518]
+    char v1;  // [bp-0x510]
+    char v2;  // [bp-0x118]
+    char v3;  // [bp-0x108]
+    char v4;  // [bp-0xf8]
+    char v5;  // [bp-0xe8]
+    char v6;  // [bp-0xd8]
+    char v7;  // [bp-0xc8]
+    char v8;  // [bp-0xb8]
+    char v9;  // [bp-0xa8]
+    char v10;  // [bp-0x98]
+    char v11;  // [bp-0x88]
+    char v12;  // [bp-0x78]
+    char v13;  // [bp-0x68]
+    char v14;  // [bp-0x58]
+    char v15;  // [bp-0x48]
+    char v16;  // [bp-0x38]
+    int v17;  // [bp-0x30]
+    int v18;  // [bp-0x30]
+    int v19;  // [bp-0x30]
+    unsigned int v20;  // [bp-0x2c]
+
+    if (!a1)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 159);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 159);
+        return 0xffffffff;
+    }
+    v20 = 0xffffffff;
+    v17 = 0;
+    DString::DString(&v0, &g_a9c442);
+    v22 = &v1;
+    for (i = 126; i != 0xffffffffffffffff; i -= 1)
+    {
+        DString::DString(v22);
+        v22 += 8;
+    }
+    if ((char)CLS_BaseChan::GetChanInit(a0) ^ 1 && !(v20 = CLS_QueryChan::InitQueryChan(a0), !v20))
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 167);
+        api_sdk_err_buf_msg_unlock("[CLS_QueryChan::ActiveConnectNvs]InitQueryChan fail!ID(%s)", a1);
+    }
+    else
+    {
+        if (!*a1)
+        {
+            api_sdk_log_buf_lock();
+            api_sdk_log_buf_date();
+            api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 173);
+            api_sdk_err_buf_msg_unlock("[CLS_QueryChan::ActiveConnectNvs] strlen(_pcFactoryID) <= 0");
+        }
+        else if (!a0->field_130 && !a0->field_150)
+        {
+            api_sdk_log_buf_lock();
+            api_sdk_log_buf_date();
+            api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 178);
+            api_sdk_err_buf_msg_unlock("[CLS_QueryChan::ActiveConnectNvs] strlen(m_cDsmIP) <= 0 && strlen(m_cDsmIpV6) <= 0");
+        }
+        else
+        {
+            DString::DString(&v2, "CLIENT");
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v2, &(&v0)[8 * v17]);
+            DString::DString(&v3, "CONNECTNVS");
+            v19 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v3, &(&v0)[8 * v18]);
+            DString::DString(&v4, &a0->field_130, &a0->field_130);
+            v17 = v19 + 1;
+            DString::operator=(&(&v0)[8 * v19], &v4, &(&v0)[8 * v19]);
+            DString::DString(&v5, &a0->field_194, &a0->field_194);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v5, &(&v0)[8 * v17]);
+            DString::DString(&v6, &a0->field_1a4, &a0->field_1a4);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v6, &(&v0)[8 * v18]);
+            DString::DString(&v7, &g_a9c442);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v7, &(&v0)[8 * v17]);
+            DString::DString(&v8, &g_a9c442);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v8, &(&v0)[8 * v18]);
+            DString::DString(&v9, 1);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v9, &(&v0)[8 * v17]);
+            DString::DString(&v10, a1, a1);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v10, &(&v0)[8 * v18]);
+            DString::DString(&v11, &a0->field_1b4, &a0->field_1b4);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v11, &(&v0)[8 * v17]);
+            v24 = a0->field_214 - 1;
+            DString::DString(&v12, v24 & 0xffffffff, v24);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v12, &(&v0)[8 * v18]);
+            DString::DString(&v13, &a0->field_150, &a0->field_150);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v13, &(&v0)[8 * v17]);
+            DString::DString(&v14, &g_a9c442);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v14, &(&v0)[8 * v18]);
+            DString::DString(&v15, &a0->field_1d4, &a0->field_1d4);
+            v18 = v17 + 1;
+            DString::operator=(&(&v0)[8 * v17], &v15, &(&v0)[8 * v17]);
+            DString::DString(&v16, 8);
+            v17 = v18 + 1;
+            DString::operator=(&(&v0)[8 * v18], &v16, &(&v0)[8 * v18]);
+            v20 = CLS_BaseChan::SendStringArray(a0, &v0, 0, &v0);
+            if (v20)
+            {
+                api_sdk_log_buf_lock();
+                api_sdk_log_buf_date();
+                api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Active/CLS_QueryChan.cpp", "ActiveConnectNvsByReg", 0xdd);
+                api_sdk_err_buf_msg_unlock("[CLS_QueryChan::ActiveConnectNvs]SendStringArray failed! FactoryID(%s)", a1);
+                a0->field_218 = 1;
+            }
+        }
+    }
+    for (j = &v2; j != &v0; j -= 8);
+    return v20;
+}

@@ -1,0 +1,53 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x31a0af. angr 10.0.9. Inferred pseudocode only.
+typedef struct st_71a0af_0 {
+    unsigned int field_0;
+    unsigned int field_4;
+    char padding_8[255];
+    char field_107;
+    char padding_108[40];
+    unsigned int field_130;
+} st_71a0af_0;
+
+int NetClient_StartRecv_V4(unsigned int *a0, st_71a0af_0 *a1, unsigned long long a2, unsigned long long a3)
+{
+    unsigned long long *iter;  // rdi
+    unsigned long long v16;  // rcx
+    unsigned long long v0;  // [bp-0xa8]
+    unsigned long long v1;  // [bp-0xa0]
+    unsigned long long v2;  // [bp-0x98]
+    unsigned long long v3;  // [bp-0x90]
+    unsigned long long v4;  // [bp-0x88]
+    unsigned long long v5;  // [bp-0x80]
+    long long v6;  // [bp-0x78]
+    unsigned long long v7;  // [bp-0x48]
+    unsigned long long v8;  // [bp-0x38]
+    unsigned long long v9;  // [bp-0x30]
+    unsigned long long v10;  // [bp-0x28]
+    unsigned long long v11;  // [bp-0x20]
+    long long v12;  // [bp-0x18]
+    unsigned int v13;  // [bp-0xc]
+
+    api_sdk_log_msg("nvssdk_call_in::NetClient_StartRecv_V4");
+    iter = &v7;
+    for (v16 = 7; v16; iter += 1)
+    {
+        v16 -= 1;
+        *iter = 0;
+    }
+    v7 = a2;
+    *(unsigned int *)&v8 = 4;
+    v0 = v7;
+    v1 = a3;
+    v2 = v8;
+    v3 = v9;
+    v4 = v10;
+    v5 = v11;
+    v6 = v12;
+    v13 = ::0x5b99c0::Inner_StartRecv(a0, a1, a1, v6);
+    if (!a0)
+        return v13;
+    if (!a1)
+        return v13;
+    api_sdk_log_msg("nvssdk_call_return::NetClient_StartRecv_V4, iRet=%d, RecvID=%u, LogonID=%d, ChanNo=%d, StreamNo=%d, DevIp=%s.", v13, *a0, a1->field_0, a1->field_4, a1->field_130, &a1->field_107);
+    return v13;
+}

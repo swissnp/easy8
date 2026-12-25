@@ -1,0 +1,254 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x32753a. angr 10.0.9. Inferred pseudocode only.
+typedef struct st_72753a_3 {
+    char padding_0[216];
+    struct st_72753a_2 *field_d8;
+} st_72753a_3;
+
+typedef struct st_72753a_1 {
+    char padding_0[40];
+    struct st_72753a_2 *field_28;
+    char padding_30[88];
+    struct st_72753a_2 *field_88;
+    char padding_90[64];
+    struct st_72753a_2 *field_d0;
+    char padding_d8[40];
+    struct st_72753a_2 *field_100;
+    char padding_108[8];
+    struct st_72753a_2 *field_110;
+} st_72753a_1;
+
+typedef struct st_72753a_0 {
+    char padding_0[8];
+    int field_8;
+    char padding_c[272];
+    int field_11c;
+    char padding_120[20];
+    int field_134;
+    unsigned int field_138;
+    char padding_13c[336];
+    unsigned int field_28c;
+} st_72753a_0;
+
+typedef struct st_72753a_2 {
+    unsigned long long field_0;
+} st_72753a_2;
+
+extern unsigned int g_sdk_logon_mode;
+
+unsigned int CLS_Server::StartRecvVideo(unsigned int *a0, unsigned int *a1, st_72753a_0 *a2, long long a3, unsigned int *a4)
+{
+    char v13;  // al
+    unsigned int v16;  // eax
+    long long v0;  // [bp-0x88]
+    unsigned int v1;  // [bp-0x4c]
+    unsigned int v2;  // [bp-0x48]
+    unsigned int v3;  // [bp-0x44]
+    st_72753a_3 **v4;  // [bp-0x40]
+    unsigned int v5;  // [bp-0x38]
+    unsigned int v6;  // [bp-0x34]
+    int v7;  // [bp-0x30]
+    int v8;  // [bp-0x2c]
+    int v9;  // [bp-0x28]
+    unsigned int v10;  // [bp-0x24]
+    st_72753a_1 **v11;  // [bp-0x20], Other Possible Types: unsigned long long
+
+    if (!a1)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2687);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2687);
+        return 0xffffffff;
+    }
+    else if (!a2)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2688);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2688);
+        return 0xffffffff;
+    }
+    else if (!a3)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2689);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2689);
+        return 0xffffffff;
+    }
+    else
+    {
+        v9 = a2->field_8;
+        v8 = a2->field_11c;
+        v7 = a2->field_134;
+        v6 = a2->field_138;
+        if (v9 < 0 || (int)CLS_Server::GetChanNum(a0) <= v9)
+            v13 = 1;
+        else
+            v13 = 0;
+        if (v13)
+        {
+            api_sdk_log_buf_lock();
+            api_sdk_log_buf_date();
+            api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2695);
+            *(unsigned int *)&v0 = CLS_Server::GetChanNum(a0);
+            api_sdk_err_buf_msg_unlock("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2695, v9, 0, v0);
+            return 0xfffffffd;
+        }
+        else if (!CLS_Server::IsSupportStream(a0, v7, v6, v7))
+        {
+            api_sdk_log_buf_lock();
+            api_sdk_log_buf_date();
+            api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2696);
+            api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2696);
+            return 0xffffffdc;
+        }
+        else
+        {
+            v5 = v9 + v7 * CLS_Server::GetChanNum(a0);
+            v11 = 0;
+            if (v8 > 5)
+            {
+                if (a0[3000])
+                {
+                    api_sdk_log_buf_lock();
+                    api_sdk_log_buf_date();
+                    api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2702);
+                    api_sdk_err_buf_msg_unlock("CHECK_NOT_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2702);
+                    return 0xfffffffd;
+                }
+                v11 = CLS_Server::GetRtpChan(a0, v9, v7, v6, 0);
+            }
+            else
+            {
+                if (v7 < 0 || v7 > 1)
+                {
+                    api_sdk_log_buf_lock();
+                    api_sdk_log_buf_date();
+                    api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2705);
+                    *(unsigned int *)&v0 = 2;
+                    api_sdk_err_buf_msg_unlock("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2705, v7, 0, v0);
+                    return 0xfffffffd;
+                }
+                if (v8 <= 0 || v8 > 3)
+                {
+                    api_sdk_log_buf_lock();
+                    api_sdk_log_buf_date();
+                    api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2706);
+                    *(unsigned int *)&v0 = 4;
+                    api_sdk_err_buf_msg_unlock("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2706, v8, 1, v0);
+                    return 0xfffffffd;
+                }
+                v11 = CLS_Server::GetDataChan(a0, v9, v7, v6, 0);
+            }
+            if (!v11)
+            {
+                api_sdk_log_buf_lock();
+                api_sdk_log_buf_date();
+                api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2709);
+                api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2709);
+                return 0xffffffff;
+            }
+            v4 = CLS_Server::GetCommanChan(a0);
+            if (!v4)
+            {
+                api_sdk_log_buf_lock();
+                api_sdk_log_buf_date();
+                api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2712);
+                api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2712);
+                return 0xffffffff;
+            }
+            v1 = 3;
+            v10 = 0xffffffff;
+            v3 = CLS_BaseChan::GetFreeDDrawIndex(v11);
+            if (v3 == 0xffffffff)
+            {
+                v10 = 0xffffffdd;
+                SetSdkLastError(268435501);
+                api_sdk_log_buf_lock();
+                api_sdk_log_buf_date();
+                api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2721);
+                api_sdk_err_buf_msg_unlock("[CLS_Server::StartRecvVideo] can not get free draw index");
+            }
+            else if ((char)CLS_BaseChan::GetChanInit(v11))
+            {
+                v10 = 1;
+                *a1 = MakeDataID(a0[5194], v9, v7, v3, a2->field_138, v8);
+                *a4 = v3;
+                CLS_BaseChan::SetDrawRecv(v11, v3, 1, v3);
+                *v11->field_28(v11, *a1, v3, v11);
+                *v11->field_88(v11, a3, v11, a3);
+                api_sdk_log_msg("[CLS_Server::StartRecvVideo] already connect, more draw show, ip=%s, chanNo=%d, iStreamNo=%d.", CLS_Server::GetDeviceIP(a0), v9, v7);
+            }
+            else
+            {
+                v10 = *v11->field_100(v11, v8, v11, v8);
+                if (v10 == 0xffffffff)
+                {
+                    v10 = 0xffffffdf;
+                    SetSdkLastError(268435502);
+                    api_sdk_log_buf_lock();
+                    api_sdk_log_buf_date();
+                    api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2742);
+                    api_sdk_err_buf_msg_unlock("[CLS_Server::StartRecvVideo] init dataChan failed, ip=%s, chanNo=%d, iStreamNo=%d.", CLS_Server::GetDeviceIP(a0), v9, v7);
+                }
+                else if (!a0[3000])
+                {
+                    v16 = *v4->field_d8(v4);
+                    *v11->field_d0(v11, v16, v16);
+                    v10 = *v11->field_110(v11, a2, a3, v11);
+                    if (v10 == 0xffffffff)
+                    {
+                        v10 = 0xffffffde;
+                        SetSdkLastError(268435502);
+                        api_sdk_log_buf_lock();
+                        api_sdk_log_buf_date();
+                        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2755);
+                        api_sdk_err_buf_msg_unlock("[CLS_Server::StartRecvVideo] pclsDataChan->StartRecv failed, ip=%s, chanNo=%d, iStreamNo=%d.", CLS_Server::GetDeviceIP(a0), v9, v7);
+                    }
+                    else
+                    {
+                        if (v8 != 2 && v8 != 3)
+                            goto LABEL_727e24;
+                        a2->field_28c = CLS_DataChan::GetLocalPort(v11);
+                        v10 = CLS_CmdChan::StartRecvVideo(v4, a2, v5, a2);
+                        if (v10 == 0xffffffff)
+                        {
+                            v10 = 0xffffffde;
+                            api_sdk_log_buf_lock();
+                            api_sdk_log_buf_date();
+                            api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/CLS_Server_mini.cpp", "StartRecvVideo", 2766);
+                            api_sdk_err_buf_msg_unlock("[CLS_Server::StartRecvVideo] pCmdChan->StartRecvVideo failed, ip=%s, chanNo=%d, iStreamNo=%d.", CLS_Server::GetDeviceIP(a0), v9, v7);
+                        }
+                        else
+                        {
+                            CLS_DataChan::SetConnectInfo(v11, a2, a3, a2);
+LABEL_727e24:
+                            if (g_sdk_logon_mode != 3)
+                                CLS_Server::GetStreamType(a0, a2->field_8, &v1, a2->field_134);
+                            if (!v10)
+                            {
+                                v2 = MakeDataID(a0[5194], v9, v7, v3, a2->field_138, v8);
+                                *a1 = v2;
+                                *a4 = v3;
+                                *v11->field_28(v11, v2, v3, v11);
+                                CLS_DataChan::SetStreamType(v11, v1, v1);
+                                CLS_BaseChan::SetDrawRecv(v11, v3, 1, v3);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    v10 = CLS_CmdChan::StartRecvVideo(v4, a2, v5, a2);
+                    if (!v10)
+                    {
+                        v10 = CLS_DataChan::SetConnectInfo(v11, a2, a3, a2);
+                        goto LABEL_727e24;
+                    }
+                }
+            }
+            return v10;
+        }
+    }
+}

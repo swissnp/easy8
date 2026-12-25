@@ -1,0 +1,274 @@
+extern uint128_t g_5c248;
+extern unsigned long long g_5c258;
+extern uint128_t g_5c278;
+extern unsigned long long g_5c288;
+extern unsigned long long g_100010;
+
+void* _p2p_cli_open_stream_multi_(void* a0)
+{
+    void* v15;  // x19
+    void* i;  // x27
+    void* v25;  // x0
+    void* v26;  // x25
+    void* v27;  // x25
+    void* ptr;  // x0
+    void* v29;  // x28
+    void* v30;  // x8
+    void* v31;  // x9
+    void* ptr1;  // x0
+    void* v33;  // x28
+    unsigned long long v34;  // x8
+    void* v17;  // x20
+    void* v35;  // x9
+    void* v36;  // x0
+    void* v37;  // x8
+    void* v38;  // x9
+    unsigned long long v39;  // 4113
+    long long v40;  // x2
+    void* v41;  // x28
+    void* j;  // x28
+    unsigned long long v43;  // x21
+    void* v44;  // w0
+    void* v18;  // x22
+    unsigned long long v45;  // 4113
+    void* v46;  // x24
+    unsigned long long v47;  // x25
+    void* v19;  // x26
+    void* v20;  // x23
+    unsigned long long *v21;  // x24
+    unsigned long long n;  // x25
+    void* ptr2;  // x0
+    void* v24;  // x24
+    void* v0;  // [bp-0xe0], Other Possible Types: unsigned long, unsigned long long
+    unsigned long v1;  // [bp-0xd8]
+    void* v2;  // [bp-0xd0]
+    void* v3;  // [bp-0xc8]
+    uint128_t v4;  // [bp-0xc0]
+    unsigned long v5;  // [bp-0xb0]
+    uint128_t v6;  // [bp-0xa0], Other Possible Types: void*
+    void* v7;  // [bp-0x98]
+    unsigned long v8;  // [bp-0x90], Other Possible Types: unsigned long long
+    unsigned long v9;  // [bp-0x88], Other Possible Types: unsigned long long
+    void* v10;  // [bp-0x80], Other Possible Types: unsigned long long
+    void* v11;  // [bp-0x78], Other Possible Types: unsigned long long
+    unsigned long v12;  // [bp-0x68]
+    char *v13;  // [bp-0x10]
+    char v14;  // [bp+0x0]
+
+    v13 = &v14;
+    v12 = g_100010;
+    if (a0)
+    {
+        v15 = *(long long *)a0;
+        if (v15)
+        {
+            i = (long long)a0[32];
+            if (i)
+            {
+                v17 = (long long)a0[8];
+                if (v17)
+                {
+                    v18 = (long long)a0[24];
+                    if (v18)
+                    {
+                        v3 = (long long)a0[40];
+                        if ((long long)a0[40])
+                        {
+                            v2 = (long long)a0[48];
+                            if ((long long)a0[48])
+                            {
+                                v19 = (long long)a0[16];
+                                v20 = (long long)a0[56];
+                                v0 = i;
+                                _p2p_log(1, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 1109, "p2p_cli_open_stream_multi_", "cnt=%zu\n");
+                                v21 = v15 + 144;
+                                if (_pthread_mutex_lock(v21))
+                                {
+                                    _p2p_cli_open_stream_multi_.cold.3();
+                                    __debugbreak();
+                                }
+                                if (!(long long)v15[120])
+                                    *(unsigned long long *)&v15[120] = _p2p_cli_stream_init(0xd648, v15);
+                                _pthread_mutex_unlock(v21);
+                                if ((int)v15[28] == 1)
+                                {
+                                    v6 = g_5c248;
+                                    v4 = g_5c278;
+                                    v5 = g_5c288;
+                                    v10 = i;
+                                    v11 = v17;
+                                    v8 = g_5c258;
+                                    v9 = (long long)v15[224];
+                                    n = i * 4;
+                                    ptr2 = _calloc(n + 40, 1);
+                                    if (ptr2)
+                                    {
+                                        v24 = ptr2;
+                                        v25 = ptr2 + 40;
+                                        *(void* *)v24 = v15;
+                                        *(void* *)&v24[8] = v25;
+                                        _memcpy(v25, v17, n);
+                                        *(void* *)&v24[16] = i;
+                                        *(void* *)&v24[24] = v18;
+                                        *(void* *)&v24[32] = v20;
+                                        _p2p__s__real_stream(&v4, &v6, 0x1269c, v24);
+                                    }
+                                    else
+                                    {
+                                        v0 = "p";
+                                        _p2p_log(4, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 494, "p2p_real_stream_req_fn", "assert failed: %s\n");
+                                    }
+                                }
+                                else
+                                {
+                                    v26 = 0;
+                                    do
+                                    {
+                                        v27 = v26;
+                                        if ((char)v15[24] == 1)
+                                        {
+                                            ptr = _calloc(32, 1);
+                                            if (!ptr)
+                                            {
+                                                v0 = "pReq";
+                                                v40 = 1126;
+                                                goto LABEL_d5f8;
+                                            }
+                                            v29 = ptr;
+                                            *(int *)ptr = *(int *)((char *)v17 + 0x4 * v27);
+                                            *(long long *)&ptr[8] = *(long long *)((char *)v18 + 0x8 * v27);
+                                            if (_pthread_mutex_lock(v21))
+                                                goto LABEL_d638;
+                                            v30 = v29;
+                                            *(unsigned long long *)&v30[16] = 0;
+                                            v31 = (long long)v15[40];
+                                            *(void* *)&v29[24] = v31;
+                                            *(void* *)v31 = v29;
+                                            *(void* *)&v15[40] = v30 + 16;
+                                            _pthread_mutex_unlock(v21);
+                                        }
+                                        ptr1 = _calloc(88, 1);
+                                        if (!ptr1)
+                                        {
+                                            v0 = "node";
+                                            v40 = 1134;
+                                            goto LABEL_d5f8;
+                                        }
+                                        v33 = ptr1;
+                                        *(void* *)&ptr1[8] = v15;
+                                        *(int *)&ptr1[20] = *(int *)((char *)v17 + 0x4 * v27);
+                                        v34 = v27 * 8;
+                                        v35 = *(long long *)((char *)v18 + v34);
+                                        *(void* *)&ptr1[56] = v20;
+                                        *(void* *)&ptr1[64] = v35;
+                                        v6 = ptr1;
+                                        v7 = 0;
+                                        v8 = 53196;
+                                        v9 = 55608;
+                                        v10 = 56088;
+                                        v11 = 56484;
+                                        v36 = _up_create((long long)v15[232], *(long long *)((char *)v19 + v34), 1, &v6);
+                                        *(void* *)v33 = v36;
+                                        v0 = v36;
+                                        _p2p_log(1, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 1143, "p2p_cli_open_stream_multi_", "%p\n");
+                                        if (_pthread_mutex_lock(v21))
+                                        {
+                                            _p2p_cli_open_stream_multi_.cold.1();
+LABEL_d638:
+                                            _p2p_cli_open_stream_multi_.cold.2();
+                                            _p2p_cli_open_stream_multi_.cold.3();
+                                            __debugbreak();
+                                        }
+                                        v37 = v33;
+                                        *(unsigned long long *)&v37[72] = 0;
+                                        v38 = (long long)v15[56];
+                                        *(void* *)&v33[80] = v38;
+                                        *(void* *)v38 = v33;
+                                        *(void* *)&v15[56] = v37 + 72;
+                                        _pthread_mutex_unlock(v21);
+                                        v39 = arm64g_calculate_condition(97, v27 & 0xffffffff, 1, 0);
+                                        if (v39 & 1)
+                                            __debugbreak();
+                                        v26 = v27 + 1;
+                                    } while ((unsigned int)v27 + 1 < i);
+                                }
+                                v41 = 0;
+                                do
+                                {
+                                    j = v41;
+                                    v43 = j * 4;
+                                    v0 = *(int *)((char *)v17 + v43);
+                                    _p2p_log(1, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 1151, "p2p_cli_open_stream_multi_", "channel=%u\n");
+                                    v44 = (void*)(unsigned int)_p2p_cli_add_stream_info((long long)v15[120], *(int *)((char *)v17 + v43), v3, v2, *(long long *)((char *)v18 + 0x8 * j), v20);
+                                    if (v44)
+                                    {
+                                        v44 = (void*)(unsigned int)_p2p_log(3, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 1155, "p2p_cli_open_stream_multi_", "add stream info failed\n");
+                                        if ((int)(unsigned int)j >= 1)
+                                        {
+                                            v46 = 0;
+                                            do
+                                            {
+                                                v47 = v46 * 4;
+                                                v0 = v15;
+                                                v1 = *(int *)((char *)v17 + v47);
+                                                _p2p_log(1, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", 1164, "p2p_cli_open_stream_multi_", "delete stream %p %d\n");
+                                                v44 = (void*)(unsigned int)_p2p_cli_del_stream_info((long long)v15[120], *(int *)((char *)v17 + v47));
+                                                v46 += 1;
+                                            } while (j != v46);
+                                        }
+                                    }
+                                    v45 = arm64g_calculate_condition(97, j & 0xffffffff, 1, 0);
+                                    if (v45 & 1)
+                                        __debugbreak();
+                                    v41 = j + 1;
+                                } while ((unsigned int)j + 1 < i);
+                                goto LABEL_d5fc;
+                            }
+                            else
+                            {
+                                v0 = "on_info";
+                                v40 = 1108;
+                            }
+                        }
+                        else
+                        {
+                            v0 = "on_frame";
+                            v40 = 1107;
+                        }
+                    }
+                    else
+                    {
+                        v0 = "arg";
+                        v40 = 1106;
+                    }
+                }
+                else
+                {
+                    v0 = "lchan_list";
+                    v40 = 1105;
+                }
+            }
+            else
+            {
+                v0 = "cnt > 0";
+                v40 = 1104;
+            }
+        }
+        else
+        {
+            v0 = "client";
+            v40 = 1103;
+        }
+    }
+    else
+    {
+        v0 = "ctx";
+        v40 = 1093;
+    }
+LABEL_d5f8:
+    v44 = (void*)(unsigned int)_p2p_log(4, "/Users/danjiban/ic/p2psdk/clientsdk/p2pclient.c", v40, "p2p_cli_open_stream_multi_", "assert failed: %s\n");
+LABEL_d5fc:
+    if (g_100010 == v12)
+        return v44;
+    ___stack_chk_fail();
+}

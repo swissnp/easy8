@@ -1,0 +1,162 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x31a1b8. angr 10.0.9. Inferred pseudocode only.
+class tagNetClientPara {
+} tagNetClientPara;
+
+unsigned int Inner_StartRecvEx(unsigned int *arg_0, class tagNetClientPara *arg_1, int arg_2, int arg_3)
+{
+    unsigned long long *iter;  // rdi
+    unsigned long long v51;  // rcx
+    unsigned long long *node;  // rdi
+    unsigned long long v53;  // rcx
+    unsigned long long *iter1;  // rdi
+    unsigned long long v55;  // rcx
+    unsigned long long v0;  // [bp-0x588]
+    unsigned long long v1;  // [bp-0x580]
+    unsigned long long v2;  // [bp-0x578]
+    unsigned long long v3;  // [bp-0x570]
+    unsigned long long v4;  // [bp-0x568]
+    unsigned long long v5;  // [bp-0x560]
+    unsigned long long v6;  // [bp-0x558]
+    unsigned int v7;  // [bp-0x54c]
+    unsigned long v8;  // [bp-0x538]
+    unsigned long long v9;  // [bp-0x530]
+    unsigned long long v10;  // [bp-0x528]
+    unsigned long long v11;  // [bp-0x520]
+    unsigned long long v12;  // [bp-0x518]
+    unsigned long long v13;  // [bp-0x510]
+    unsigned long long v14;  // [bp-0x508]
+    unsigned long long v15;  // [bp-0x500]
+    unsigned long long v16;  // [bp-0x4f8]
+    unsigned long long v17;  // [bp-0x4f0]
+    unsigned long long v18;  // [bp-0x4e8]
+    unsigned long long v19;  // [bp-0x4d8]
+    char v20;  // [bp-0x4d4]
+    unsigned int v21;  // [bp-0x394]
+    char v22;  // [bp-0x390]
+    unsigned long long v23;  // [bp-0x370]
+    unsigned long long v24;  // [bp-0x368]
+    unsigned int v25;  // [bp-0x360]
+    unsigned long long v26;  // [bp-0x358]
+    unsigned long long v27;  // [bp-0x350]
+    unsigned long long v28;  // [bp-0x348]
+    unsigned long long v29;  // [bp-0x340]
+    unsigned int v30;  // [bp-0x338]
+    unsigned long long v31;  // [bp-0x330]
+    unsigned int v32;  // [bp-0x324]
+    unsigned long long v33;  // [bp-0x318]
+    char v34;  // [bp-0x314], Other Possible Types: unsigned int
+    int v35;  // [bp-0x1fc]
+    unsigned int v36;  // [bp-0x1e4]
+    unsigned int v37;  // [bp-0x1e0]
+    unsigned int v38;  // [bp-0x1d0]
+    unsigned int v39;  // [bp-0x84]
+    char v40;  // [bp-0x80]
+    unsigned int v41;  // [bp-0x60]
+    unsigned long long v42;  // [bp-0x58]
+    unsigned int v43;  // [bp-0x50]
+    unsigned int v44;  // [bp-0x38]
+    unsigned int v45;  // [bp-0x1c]
+    char *v46;  // [bp-0x18]
+    unsigned int v47;  // [bp-0x10]
+    unsigned int v48;  // [bp-0xc]
+
+    v7 = arg_2;
+    if (!arg_0)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1035);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1035);
+        return 0xffffff9b;
+    }
+    else if (!arg_1)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1036);
+        api_sdk_err_buf_msg_unlock("CHECK_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1036);
+        return 0xffffff9b;
+    }
+    else if ((int)v7 <= 0)
+    {
+        api_sdk_log_buf_lock();
+        api_sdk_log_buf_date();
+        api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1037);
+        api_sdk_err_buf_msg_unlock("CHECK_LESS_EQUAL_RETURN file:%s function:%s line:%d", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1037);
+        return 0xffffff9b;
+    }
+    else
+    {
+        iter = &v19;
+        for (v51 = 55; v51; iter += 1)
+        {
+            v51 -= 1;
+            *iter = 0;
+        }
+        v45 = 440;
+        v47 = *(int *)std::min<int>(&v7, &v45, &v45);
+        memcpy(&v19, arg_1, v47, arg_1);
+        node = &v12;
+        for (v53 = 7; v53; node += 1)
+        {
+            v53 -= 1;
+            *node = 0;
+        }
+        v12 = v23;
+        v13 = v24;
+        *(unsigned int *)&v14 = 4;
+        v15 = v26;
+        v16 = v27;
+        v17 = v28;
+        v18 = v29;
+        iter1 = &v33;
+        for (v55 = 94; v55; iter1 += 1)
+        {
+            v55 -= 1;
+            *iter1 = 0;
+        }
+        v33 = 752;
+        v46 = &v34;
+        memcpy(v46, &v20, 320, &v20);
+        v38 = 1;
+        v39 = v21;
+        strncpy_ss(&v40, &v22, 32, &v22);
+        v41 = v25;
+        v42 = v31;
+        v43 = v30;
+        v44 = v32;
+        if (v37 == 1)
+        {
+            v8 = 0;
+            v9 = 0;
+            v10 = 0;
+            v11 = 0;
+            if (AnalyzeRecvId(*arg_0, &v8, 32, &v8) == 0xffffffff)
+                return 0xffffffff;
+            v34 = v9;
+        }
+        v48 = 0xffffffff;
+        if (v37 == 0x100)
+        {
+            if (v35 != 1 && v35 <= 5)
+            {
+                SetSdkLastError(268435468);
+                api_sdk_log_buf_lock();
+                api_sdk_log_buf_date();
+                api_sdk_log_buf_msg("file: %s, func:%s, line: %d ", "Realize_mini/NetSdkClient_mini.cpp", "Inner_StartRecvEx", 1077);
+                api_sdk_err_buf_msg_unlock("[Inner_StartRecvEx] three sream only support tcp, flag=%d, mode=%d", v37, v35);
+                return v48;
+            }
+            v36 = 1;
+        }
+        v0 = v12;
+        v1 = v13;
+        v2 = v14;
+        v3 = v15;
+        v4 = v16;
+        v5 = v17;
+        v6 = v18;
+        v48 = ::0x5bac80::CLS_ServerList::StartRecv(CLS_ServerList::Instance(), arg_0, &v33, arg_3);
+        return v48;
+    }
+}

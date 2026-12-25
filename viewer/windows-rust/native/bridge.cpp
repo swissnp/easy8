@@ -1,0 +1,452 @@
+// Isolated x64 Easy7 8.18.1 adapter. See easy7.sha256 for the exact ABI.
+// The viewer passes commands over private pipes and never places login data
+// on a command line. This process owns all SDK objects until it exits.
+#define NOMINMAX
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#include <map>
+#include <mutex>
+#include <string>
+#include <windows.h>
+
+// Toolhelp relies on Windows API types.
+#include <tlhelp32.h>
+#include <vector>
+using namespace std;
+using u32 = uint32_t;
+static HANDLE input, output;
+static mutex writer;
+[[noreturn]] static void die() { ExitProcess(2); }
+static void send_bytes(const void *p, DWORD n) {
+  DWORD sent;
+  if (n && (!WriteFile(output, p, n, &sent, nullptr) || sent != n))
+    die();
+}
+static void reply(u32 type, u32 arg = 0, const char *p = nullptr, u32 n = 0,
+                  const char *q = nullptr, u32 m = 0) {
+  lock_guard<mutex> lock(writer);
+  u32 h[] = {type, arg, n + m};
+  send_bytes(h, sizeof h);
+  send_bytes(p, n);
+  send_bytes(q, m);
+}
+static void receive(void *p, DWORD n) {
+  while (n) {
+    DWORD count;
+    if (!ReadFile(input, p, n, &count, nullptr) || !count)
+      ExitProcess(0);
+    p = (char *)p + count;
+    n -= count;
+  }
+}
+static u32 number() {
+  u32 i;
+  receive(&i, 4);
+  return i;
+}
+static string field() {
+  auto n = number();
+  if (n > 8192)
+    die();
+  string s(n, '\0');
+  receive(s.data(), n);
+  return s;
+}
+template <class F> static F api(HMODULE lib, const char *name) {
+  auto proc = GetProcAddress(lib, name);
+  if (!proc)
+    die();
+  return reinterpret_cast<F>(proc);
+}
+template <class F> static F method(void *self, int index) {
+  return reinterpret_cast<F>((*static_cast<void ***>(self))[index]);
+}
+
+// Borrowed views of MSVC release x64 objects. The SDK takes deep copies of
+// strings, maps and JSON during each call. No STL object crosses allocators.
+struct Str {
+  union {
+    char local[16];
+    const char *ptr;
+  };
+  size_t len, cap;
+  Str(const string &s = "")
+      : local{}, len(s.size()), cap(max(len, size_t(15))) {
+    if (len < 16)
+      memcpy(local, s.data(), len);
+    else
+      ptr = s.data();
+  }
+  const char *data() const { return cap <= 15 ? local : ptr; }
+  string read() const {
+    if (len > 4194304 || len > cap)
+      die();
+    return {data(), len};
+  }
+};
+struct Json {
+  uint64_t tag;
+  const void *value;
+};
+template <class T> struct Node {
+  Node *left, *parent, *right;
+  unsigned char black, nil, pad[6];
+  Str key;
+  T value;
+};
+template <class T> struct Tree {
+  Node<T> *head;
+  size_t count;
+  const T *find(const string &key) const {
+    auto p = head->parent;
+    while (!p->nil) {
+      auto k = p->key.read();
+      if (k == key)
+        return &p->value;
+      p = key < k ? p->left : p->right;
+    }
+    return nullptr;
+  }
+};
+using Fields = map<string, string>;
+template <class T> struct Args {
+  using N = Node<T>;
+  Tree<T> view;
+  N head{&head, &head, &head, 1, 1, {}, Str(""), T{}};
+  vector<N> nodes;
+  N *link(size_t l, size_t r, N *parent) {
+    if (l == r)
+      return &head;
+    auto m = (l + r) / 2;
+    N *p = &nodes[m];
+    p->parent = parent;
+    p->left = link(l, m, p);
+    p->right = link(m + 1, r, p);
+    return p;
+  }
+  template <class Convert>
+  Args(const Fields &f, Convert convert) : view{&head, f.size()} {
+    nodes.reserve(f.size());
+    for (auto &[k, v] : f)
+      nodes.push_back(
+          {nullptr, nullptr, nullptr, 1, 0, {}, Str(k), convert(v)});
+    if (!nodes.empty()) {
+      head.left = &nodes.front();
+      head.right = &nodes.back();
+      head.parent = link(0, nodes.size(), &head);
+    }
+  }
+};
+using Params = Tree<Str>;
+static_assert(sizeof(Str) == 32 && sizeof(Params) == 16 &&
+              offsetof(Node<Str>, value) == 64);
+static auto borrow = [](const string &s) { return Str(s); };
+static HMODULE plugin;
+static void task(int op, const string &id, const Fields &f = {}) {
+  vector<Str> strings;
+  strings.reserve(f.size());
+  Args<Json> args(f, [&](const string &s) {
+    strings.emplace_back(s);
+    return Json{3, &strings.back()};
+  });
+  api<void (*)(int, const Json &, const Str &)>(plugin, "ExecuteAsyncTask")(
+      op, {1, &args.view}, Str(id));
+  for (auto &s : strings)
+    SecureZeroMemory(&s, sizeof s);
+}
+
+// MSVC std::function stores an inline target and a pointer to it at +56.
+// Copy and move placement-construct the same stateless callback in the caller.
+template <class F> struct Target {
+  virtual Target *copy(void *where) { return new (where) Target; }
+  virtual Target *move_to(void *where) { return copy(where); }
+  virtual void call(const Str &, const int &, const Str &, const Params &);
+  virtual const void *type() { die(); }
+  virtual void destroy(bool) {}
+  virtual const void *get() { return this; }
+};
+struct Control {};
+template <>
+void Target<Control>::call(const Str &id, const int &code, const Str &body,
+                           const Params &fields);
+struct Stream {
+  virtual Stream *copy(void *where) { return new (where) Stream; }
+  virtual Stream *move_to(void *where) { return copy(where); }
+  virtual int call(const Str &meta, const int64_t &n, const char *const &data) {
+    if (n <= 32 || n > 4194304 || !data || meta.len > 65536 ||
+        (data[8] != 0 && data[8] != 1))
+      return 0;
+    u32 size;
+    memcpy(&size, data + 20, 4);
+    if (size && size <= n - 32)
+      reply(4, u32(meta.len), meta.data(), u32(meta.len), data + 32, size);
+    return 0;
+  }
+  virtual const void *type() { die(); }
+  virtual void destroy(bool) {}
+  virtual const void *get() { return this; }
+};
+template <class F> struct Callback {
+  F fn;
+  char space[56 - sizeof(F)]{};
+  F *target = &fn;
+};
+static atomic<bool> ready(false), logged(false);
+template <>
+void Target<Control>::call(const Str &id, const int &code, const Str &body,
+                           const Params &fields) {
+  auto name = id.read();
+  if (name == "probe")
+    ready = true;
+  if (name == "login") {
+    logged = code == 200;
+    reply(1, code);
+  }
+  if (name == "list") {
+    auto p = fields.find("devlist");
+    if (!p)
+      p = &body;
+    if (p->len > 4194304 || (code && code != 200))
+      reply(2, code);
+    else
+      reply(2, code, p->data(), u32(p->len));
+  }
+}
+
+// HostBasic inherits enable_shared_from_this. One process-lifetime strong
+// reference per host keeps its channels valid through asynchronous callbacks.
+struct Owner {
+  void *table = nullptr;
+  LONG strong = 1, weak = 2;
+};
+struct Shared {
+  void *object;
+  Owner *owner;
+};
+struct Host {
+  void **table;
+  Shared self;
+};
+static map<string, Host *> hosts;
+static map<string, Shared> channels;
+static map<u32, pair<void *, int>> feeds;
+static void stop(u32 slot) {
+  auto it = feeds.find(slot);
+  if (it == feeds.end())
+    return;
+  auto [ch, id] = it->second;
+  feeds.erase(it);
+  method<void (*)(void *, int)>(ch, 14)(ch, id);
+}
+// Registration only. Camera playback requires an explicit play command.
+static Host *prepareHost(const string &host) {
+  if (!logged || host.empty())
+    return nullptr;
+  auto &h = hosts[host];
+  if (!h) {
+    h = api<Host *(*)(const Str &)>(plugin, "CreateHost")(Str(host));
+    if (!h)
+      return nullptr;
+    if (h->self.owner)
+      die();
+    h->self = {h, new Owner};
+    Fields init{{"iotId", host}, {"hostId", host}};
+    method<void (*)(Host *, const Params &)>(h, 1)(
+        h, Args<Str>(init, borrow).view);
+    method<void (*)(Host *)>(h, 4)(h);
+  }
+  return h;
+}
+static void play(u32 slot) {
+  auto host = field(), cid = field();
+  auto num = number(), quality = number();
+  if (!logged || host.empty() || cid.empty() || num > 256 || quality > 1 ||
+      !slot)
+    die();
+  stop(slot);
+  auto h = prepareHost(host);
+  if (!h) {
+    reply(3, slot);
+    return;
+  }
+  auto &ref = channels[host + '\0' + cid];
+  if (!ref.object) {
+    auto get = method<Shared *(*)(Host *, Shared *, const Str &)>(h, 17);
+    get(h, &ref, Str(cid));
+    if (!ref.object) {
+      Fields args{{"iotId", cid}, {"status", "1"}};
+      method<int (*)(Host *, int, const Str &, const Params &)>(h, 13)(
+          h, num, Str(cid), Args<Str>(args, borrow).view);
+      get(h, &ref, Str(cid));
+    }
+  }
+  auto ch = ref.object;
+  int64_t id = -1;
+  if (ch) {
+    Fields args{{"ChannelId", cid}, {"Type", to_string(quality)}};
+    id = method<int64_t (*)(void *, void *, const Params &)>(ch, 13)(
+        ch, nullptr, Args<Str>(args, borrow).view);
+  }
+  if (id < 0 || id > INT_MAX) {
+    reply(3, slot);
+    return;
+  }
+  feeds[slot] = {ch, int(id)};
+  u32 connection = u32(id);
+  reply(3, slot, (char *)&connection, 4);
+}
+
+static void isolate() {
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (!job ||
+      !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits,
+                               sizeof limits) ||
+      !AssignProcessToJobObject(job, GetCurrentProcess()))
+    die();
+  // Vendor logging and child processes must not inherit the protocol pipes.
+  input = GetStdHandle(STD_INPUT_HANDLE);
+  output = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (!SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) ||
+      !SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0))
+    die();
+  for (auto &h : {&input, &output}) {
+    HANDLE copy;
+    if (!DuplicateHandle(GetCurrentProcess(), *h, GetCurrentProcess(), &copy, 0,
+                         FALSE, DUPLICATE_SAME_ACCESS))
+      die();
+    *h = copy;
+  }
+  freopen("NUL", "w", stdout);
+  freopen("NUL", "r", stdin);
+  freopen("NUL", "w", stderr);
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                           LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+static bool verified() {
+  wchar_t dir[MAX_PATH];
+  auto len = GetCurrentDirectoryW(MAX_PATH, dir);
+  if (!len || len >= MAX_PATH)
+    return false;
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE)
+    return false;
+  PROCESSENTRY32W p{};
+  p.dwSize = sizeof p;
+  bool good = false;
+  for (bool more = Process32FirstW(snap, &p); more;
+       more = Process32NextW(snap, &p)) {
+    if (p.th32ParentProcessID != GetCurrentProcessId() ||
+        _wcsicmp(p.szExeFile, L"ChOneAEx.exe"))
+      continue;
+    HANDLE modules =
+        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, p.th32ProcessID);
+    if (modules == INVALID_HANDLE_VALUE)
+      continue;
+    MODULEENTRY32W mod{};
+    mod.dwSize = sizeof mod;
+    unsigned matched = 0;
+    for (bool m = Module32FirstW(modules, &mod); m;
+         m = Module32NextW(modules, &mod)) {
+      for (auto name : {L"ChOneAEx.exe", L"lvmedia.dll", L"lvrtmp.dll"}) {
+        if (_wcsicmp(mod.szModule, name))
+          continue;
+        if (_wcsicmp(mod.szExePath, (wstring(dir) + L"\\" + name).c_str()))
+          die();
+        ++matched;
+      }
+    }
+    CloseHandle(modules);
+    good = matched == 3;
+  }
+  CloseHandle(snap);
+  return good;
+}
+int main() {
+  isolate();
+  auto p = LoadLibraryW(L"NvParam.dll");
+  plugin = LoadLibraryW(L"P2PSDK_A.dll");
+  api<void (*)()>(p, "Init")();
+  if (!api<bool (*)()>(p, "IsInit")())
+    die();
+  auto set =
+      api<void (*)(const Str &, const Str &, const Str &, bool, const Str &)>(
+          p, "SetParam");
+  auto get = api<Str (*)(const Str &, const Str &, const Str &)>(p, "GetParam");
+  auto base = number();
+  if (base < 40000 || base >= 60000)
+    die();
+  for (auto &[k, v] : Fields{{"AExClientName", "ChOneAEx"},
+                             {"EasyServerIP", "127.0.0.1"},
+                             {"EasyServerPort", to_string(base)},
+                             {"EasyServerStreamPort", to_string(base + 1)},
+                             {"AExServerPort", to_string(base + 2)}}) {
+    set(Str("SystemConfig"), Str(k), Str(v), false, Str(""));
+    if (get(Str("SystemConfig"), Str(k), Str("")).read() != v)
+      die();
+  }
+  Callback<Target<Control>> cb;
+  api<void (*)(const decltype(cb) &)>(plugin,
+                                      "SetExecuteAsyncTaskCallBackFun")(cb);
+  task(63, "init");
+  for (int tick = 1; tick <= 400 && !ready; ++tick) {
+    Sleep(50);
+    if (!ready && tick % 40 == 20)
+      task(17, "probe");
+  }
+  if (!ready || !verified())
+    die();
+  // 8.18.1 stores its RPC server name immediately after the user vtable.
+  auto user = *reinterpret_cast<char **>((char *)plugin + 0xbb7c8);
+  if (!user)
+    die();
+  auto &server = *reinterpret_cast<Str *>(user + 8);
+  if (server.len == 0 || server.len > 256)
+    die();
+  Callback<Stream> media;
+  api<void (*)(const Str &, const decltype(media) &)>(
+      LoadLibraryW(L"NvRpc.dll"), "SetStreamCallback")(server, media);
+  reply(0);
+  for (;;) {
+    switch (number()) {
+    case 1: {
+      Fields f;
+      for (auto k : {"UserName", "PassWord", "CountryCode", "Url"})
+        f[k] = field();
+      f["LocalProxyLimit"] = "0";
+      task(15, "login", f);
+      SecureZeroMemory(f["PassWord"].data(), f["PassWord"].size());
+      break;
+    }
+    case 2:
+      task(17, "list");
+      break;
+    case 3:
+      play(number());
+      break;
+    case 4:
+      stop(number());
+      break;
+    case 6:
+      prepareHost(field());
+      break;
+    case 5:
+      while (!feeds.empty())
+        stop(feeds.begin()->first);
+      if (logged) {
+        task(16, "logout");
+        Sleep(350);
+      }
+      task(21, "shutdown");
+      ExitProcess(0);
+    default:
+      die();
+    }
+  }
+}

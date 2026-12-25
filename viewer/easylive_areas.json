@@ -1,0 +1,2353 @@
+{
+  "clusters": [
+    {
+      "type": 12,
+      "p2pWebDomain": "tr-api.myviewcloud.com",
+      "domainName": "trp2p.myviewcloud.com",
+      "abbreviations": [
+        "TR"
+      ]
+    },
+    {
+      "type": 1,
+      "p2pWebDomain": "cnapi.myviewcloud.com",
+      "domainName": "p2pcloud.myviewcloud.com",
+      "abbreviations": [
+        "CN"
+      ]
+    },
+    {
+      "type": 15,
+      "p2pWebDomain": "tiandy.com.tm",
+      "domainName": "tiandy.com.tm",
+      "abbreviations": [
+        "TM"
+      ]
+    },
+    {
+      "type": 11,
+      "p2pWebDomain": "ru-api.myviewcloud.com",
+      "domainName": "rusp2p.myviewcloud.com",
+      "abbreviations": [
+        "KZ",
+        "BY",
+        "EE",
+        "KG",
+        "LT",
+        "TJ",
+        "UA",
+        "UZ"
+      ]
+    },
+    {
+      "type": 16,
+      "p2pWebDomain": "pj-api.myviewcloud.com",
+      "domainName": "pj-api.myviewcloud.com",
+      "abbreviations": [
+        "RU"
+      ]
+    },
+    {
+      "type": 8,
+      "p2pWebDomain": "au-api.myviewcloud.com",
+      "domainName": "ausp2p.myviewcloud.com",
+      "abbreviations": [
+        "CK",
+        "PG",
+        "SB",
+        "TV",
+        "AS",
+        "AU",
+        "CC",
+        "CX",
+        "FJ",
+        "FM",
+        "GU",
+        "KI",
+        "MH",
+        "MP",
+        "NC",
+        "NF",
+        "NR",
+        "NU",
+        "NZ",
+        "PF",
+        "PN",
+        "PW",
+        "TK",
+        "TO",
+        "VU",
+        "WF",
+        "WS"
+      ]
+    },
+    {
+      "type": 6,
+      "p2pWebDomain": "kr-api.myviewcloud.com",
+      "domainName": "korp2p.myviewcloud.com",
+      "abbreviations": [
+        "JP",
+        "KR"
+      ]
+    },
+    {
+      "type": 10,
+      "p2pWebDomain": "za-api.myviewcloud.com",
+      "domainName": "sap2p.myviewcloud.com",
+      "abbreviations": [
+        "ZA"
+      ]
+    },
+    {
+      "type": 3,
+      "p2pWebDomain": "eur-api.myviewcloud.com",
+      "domainName": "eurcloud.myviewcloud.com",
+      "abbreviations": [
+        "BW",
+        "CD",
+        "CV",
+        "DJ",
+        "ET",
+        "FO",
+        "GG",
+        "GM",
+        "GQ",
+        "GW",
+        "JE",
+        "KM",
+        "ML",
+        "NA",
+        "SJ",
+        "TF",
+        "AD",
+        "AF",
+        "AL",
+        "AM",
+        "AO",
+        "AQ",
+        "AT",
+        "AX",
+        "AZ",
+        "BA",
+        "BE",
+        "BF",
+        "BG",
+        "BH",
+        "BI",
+        "BJ",
+        "BV",
+        "CF",
+        "CG",
+        "CH",
+        "CI",
+        "CM",
+        "CY",
+        "CZ",
+        "DK",
+        "DZ",
+        "EG",
+        "EH",
+        "ER",
+        "ES",
+        "FI",
+        "FR",
+        "GA",
+        "GB",
+        "GE",
+        "GH",
+        "GI",
+        "GL",
+        "GN",
+        "GR",
+        "HM",
+        "HR",
+        "HU",
+        "IE",
+        "IL",
+        "IM",
+        "IO",
+        "IQ",
+        "IS",
+        "JO",
+        "KE",
+        "KW",
+        "LB",
+        "LI",
+        "LR",
+        "LS",
+        "LU",
+        "LV",
+        "LY",
+        "MA",
+        "MC",
+        "MD",
+        "ME",
+        "MG",
+        "MK",
+        "MR",
+        "MT",
+        "MU",
+        "MW",
+        "MZ",
+        "NE",
+        "NG",
+        "NL",
+        "NO",
+        "OM",
+        "PL",
+        "PS",
+        "PT",
+        "QA",
+        "RE",
+        "RO",
+        "RS",
+        "RW",
+        "SA",
+        "SC",
+        "SD",
+        "SE",
+        "SH",
+        "SI",
+        "SK",
+        "SL",
+        "SM",
+        "SN",
+        "SO",
+        "SS",
+        "ST",
+        "SY",
+        "SZ",
+        "TD",
+        "TG",
+        "TN",
+        "TZ",
+        "UG",
+        "VA",
+        "YE",
+        "YT",
+        "ZM",
+        "ZW",
+        "XK",
+        "DE",
+        "IT"
+      ]
+    },
+    {
+      "type": 2,
+      "p2pWebDomain": "us-api.myviewcloud.com",
+      "domainName": "coolp2p.myviewcloud.com",
+      "abbreviations": [
+        "BS",
+        "CO",
+        "EC",
+        "HN",
+        "MF",
+        "MQ",
+        "NI",
+        "PA",
+        "PY",
+        "SX",
+        "AG",
+        "AI",
+        "AR",
+        "AW",
+        "BB",
+        "BL",
+        "BM",
+        "BO",
+        "BQ",
+        "BR",
+        "BZ",
+        "CA",
+        "CL",
+        "CR",
+        "CU",
+        "CW",
+        "DM",
+        "DO",
+        "FK",
+        "GD",
+        "GF",
+        "GP",
+        "GS",
+        "GT",
+        "GY",
+        "HT",
+        "JM",
+        "KN",
+        "KY",
+        "LC",
+        "MS",
+        "MX",
+        "PE",
+        "PM",
+        "PR",
+        "SR",
+        "SV",
+        "TC",
+        "TT",
+        "UM",
+        "US",
+        "UY",
+        "VC",
+        "VE",
+        "VG",
+        "VI"
+      ]
+    },
+    {
+      "type": 5,
+      "p2pWebDomain": "ae-api.myviewcloud.com",
+      "domainName": "dbp2p.myviewcloud.com",
+      "abbreviations": [
+        "AE",
+        "PK"
+      ]
+    },
+    {
+      "type": 14,
+      "p2pWebDomain": "vn-api.myviewcloud.com",
+      "domainName": "viep2p.myviewcloud.com",
+      "abbreviations": [
+        "VN"
+      ]
+    },
+    {
+      "type": 7,
+      "p2pWebDomain": "sg-api.myviewcloud.com",
+      "domainName": "vnp2p.myviewcloud.com",
+      "abbreviations": [
+        "BN",
+        "MV",
+        "TL",
+        "BT",
+        "HK",
+        "ID",
+        "KP",
+        "MO",
+        "MM",
+        "PH",
+        "NP",
+        "TH",
+        "SG",
+        "KH",
+        "LA",
+        "MN",
+        "LK",
+        "TW",
+        "MY",
+        "BD"
+      ]
+    },
+    {
+      "type": 9,
+      "p2pWebDomain": "",
+      "domainName": "iranp2p.myviewcloud.com",
+      "abbreviations": [
+        "IR"
+      ]
+    },
+    {
+      "type": 4,
+      "p2pWebDomain": "in-api.myviewcloud.com",
+      "domainName": "mup2p.myviewcloud.com",
+      "abbreviations": [
+        "IN"
+      ]
+    }
+  ],
+  "countries": [
+    {
+      "name": "Afghanistan",
+      "abbr": "AF",
+      "iso": "AFG",
+      "dial": "93",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Aland Islands",
+      "abbr": "AX",
+      "iso": "ALA",
+      "dial": "35818",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Albania",
+      "abbr": "AL",
+      "iso": "ALB",
+      "dial": "355",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Algeria",
+      "abbr": "DZ",
+      "iso": "DZA",
+      "dial": "213",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "American Samoa",
+      "abbr": "AS",
+      "iso": "ASM",
+      "dial": "1684",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Angola",
+      "abbr": "AO",
+      "iso": "AGO",
+      "dial": "244",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Anguilla",
+      "abbr": "AI",
+      "iso": "AIA",
+      "dial": "1264",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Antarctica",
+      "abbr": "AQ",
+      "iso": "ATA",
+      "dial": "672",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Antigua and Barbuda",
+      "abbr": "AG",
+      "iso": "ATG",
+      "dial": "1268",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Argentina",
+      "abbr": "AR",
+      "iso": "ARG",
+      "dial": "54",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Armenia",
+      "abbr": "AM",
+      "iso": "ARM",
+      "dial": "374",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Aruba",
+      "abbr": "AW",
+      "iso": "ABW",
+      "dial": "297",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Australia",
+      "abbr": "AU",
+      "iso": "AUS",
+      "dial": "61",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Austria",
+      "abbr": "AT",
+      "iso": "AUT",
+      "dial": "43",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Azerbaijan",
+      "abbr": "AZ",
+      "iso": "AZE",
+      "dial": "994",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Bahamas",
+      "abbr": "BS",
+      "iso": "BHS",
+      "dial": "1242",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Bahrain",
+      "abbr": "BH",
+      "iso": "BHR",
+      "dial": "973",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Bangladesh",
+      "abbr": "BD",
+      "iso": "BGD",
+      "dial": "880",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Barbados",
+      "abbr": "BB",
+      "iso": "BRB",
+      "dial": "1246",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Belarus",
+      "abbr": "BY",
+      "iso": "BLR",
+      "dial": "375",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Belgium",
+      "abbr": "BE",
+      "iso": "BEL",
+      "dial": "32",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Belize",
+      "abbr": "BZ",
+      "iso": "BLZ",
+      "dial": "501",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Benin",
+      "abbr": "BJ",
+      "iso": "BEN",
+      "dial": "229",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Bermuda",
+      "abbr": "BM",
+      "iso": "BMU",
+      "dial": "1441",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Bhutan",
+      "abbr": "BT",
+      "iso": "BTN",
+      "dial": "975",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Bolivia",
+      "abbr": "BO",
+      "iso": "BOL",
+      "dial": "591",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Bosnia and Herzegovina",
+      "abbr": "BA",
+      "iso": "BIH",
+      "dial": "387",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Botswana",
+      "abbr": "BW",
+      "iso": "BWA",
+      "dial": "267",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Bouvet Island",
+      "abbr": "BV",
+      "iso": "BVT",
+      "dial": "47",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Brazil",
+      "abbr": "BR",
+      "iso": "BRA",
+      "dial": "55",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "British Indian Ocean Territory",
+      "abbr": "IO",
+      "iso": "IOT",
+      "dial": "246",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Brunei",
+      "abbr": "BN",
+      "iso": "BRN",
+      "dial": "673",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Bulgaria",
+      "abbr": "BG",
+      "iso": "BGR",
+      "dial": "359",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Burkina Faso",
+      "abbr": "BF",
+      "iso": "BFA",
+      "dial": "226",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Burundi",
+      "abbr": "BI",
+      "iso": "BDI",
+      "dial": "257",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Cambodia",
+      "abbr": "KH",
+      "iso": "KHM",
+      "dial": "855",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Cameroon",
+      "abbr": "CM",
+      "iso": "CMR",
+      "dial": "237",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Canada",
+      "abbr": "CA",
+      "iso": "CAN",
+      "dial": "1",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Cape Verde",
+      "abbr": "CV",
+      "iso": "CPV",
+      "dial": "238",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Cayman Islands",
+      "abbr": "KY",
+      "iso": "CYM",
+      "dial": "1345",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Central Africa",
+      "abbr": "CF",
+      "iso": "CAF",
+      "dial": "236",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Chad",
+      "abbr": "TD",
+      "iso": "TCD",
+      "dial": "235",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Chile",
+      "abbr": "CL",
+      "iso": "CHL",
+      "dial": "56",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "China",
+      "abbr": "CN",
+      "iso": "CHN",
+      "dial": "86",
+      "area_type": 1,
+      "api_domain": "cnapi.myviewcloud.com"
+    },
+    {
+      "name": "China Hong Kong",
+      "abbr": "HK",
+      "iso": "HKG",
+      "dial": "852",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Christmas Island",
+      "abbr": "CX",
+      "iso": "CXR",
+      "dial": "61",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Cocos Islands",
+      "abbr": "CC",
+      "iso": "CCK",
+      "dial": "61",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Colombia",
+      "abbr": "CO",
+      "iso": "COL",
+      "dial": "57",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Comoros",
+      "abbr": "KM",
+      "iso": "COM",
+      "dial": "269",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Congo (DRC)",
+      "abbr": "CD",
+      "iso": "COD",
+      "dial": "243",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Cook Islands",
+      "abbr": "CK",
+      "iso": "COK",
+      "dial": "682",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Costa Rica",
+      "abbr": "CR",
+      "iso": "CRI",
+      "dial": "506",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Croatia",
+      "abbr": "HR",
+      "iso": "HRV",
+      "dial": "385",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Cuba",
+      "abbr": "CU",
+      "iso": "CUB",
+      "dial": "53",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Curacao",
+      "abbr": "CW",
+      "iso": "CUW",
+      "dial": "599",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Cyprus",
+      "abbr": "CY",
+      "iso": "CYP",
+      "dial": "357",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Czech Republic",
+      "abbr": "CZ",
+      "iso": "CZE",
+      "dial": "420",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "C\u00f4te d'Ivoire",
+      "abbr": "CI",
+      "iso": "CIV",
+      "dial": "225",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Denmark",
+      "abbr": "DK",
+      "iso": "DNK",
+      "dial": "45",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Djibouti",
+      "abbr": "DJ",
+      "iso": "DJI",
+      "dial": "253",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Dominica",
+      "abbr": "DM",
+      "iso": "DMA",
+      "dial": "1767",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Dominican Republic",
+      "abbr": "DO",
+      "iso": "DOM",
+      "dial": "1809",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Dutch Caribbean",
+      "abbr": "BQ",
+      "iso": "BES",
+      "dial": "599",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "East Timor",
+      "abbr": "TL",
+      "iso": "TLS",
+      "dial": "670",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Ecuador",
+      "abbr": "EC",
+      "iso": "ECU",
+      "dial": "593",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Egypt",
+      "abbr": "EG",
+      "iso": "EGY",
+      "dial": "20",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Equatorial Guinea",
+      "abbr": "GQ",
+      "iso": "GNQ",
+      "dial": "240",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Eritrea",
+      "abbr": "ER",
+      "iso": "ERI",
+      "dial": "291",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Estonia",
+      "abbr": "EE",
+      "iso": "EST",
+      "dial": "372",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Ethiopia",
+      "abbr": "ET",
+      "iso": "ETH",
+      "dial": "251",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Faroe Islands",
+      "abbr": "FO",
+      "iso": "FRO",
+      "dial": "298",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Federated States of Micronesia",
+      "abbr": "FM",
+      "iso": "FSM",
+      "dial": "691",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Fiji Islands",
+      "abbr": "FJ",
+      "iso": "FJI",
+      "dial": "679",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Finland",
+      "abbr": "FI",
+      "iso": "FIN",
+      "dial": "358",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "France",
+      "abbr": "FR",
+      "iso": "FRA",
+      "dial": "33",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "French Guiana",
+      "abbr": "GF",
+      "iso": "GUF",
+      "dial": "594",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "French Polynesia",
+      "abbr": "PF",
+      "iso": "PYF",
+      "dial": "689",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "French Southern Territory",
+      "abbr": "TF",
+      "iso": "ATF",
+      "dial": "33",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Gabon",
+      "abbr": "GA",
+      "iso": "GAB",
+      "dial": "241",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Gambia",
+      "abbr": "GM",
+      "iso": "GMB",
+      "dial": "220",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Georgia",
+      "abbr": "GE",
+      "iso": "GEO",
+      "dial": "995",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Germany",
+      "abbr": "DE",
+      "iso": "DEU",
+      "dial": "49",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Ghana",
+      "abbr": "GH",
+      "iso": "GHA",
+      "dial": "233",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Gibraltar",
+      "abbr": "GI",
+      "iso": "GIB",
+      "dial": "350",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Greece",
+      "abbr": "GR",
+      "iso": "GRC",
+      "dial": "30",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Greenland",
+      "abbr": "GL",
+      "iso": "GRL",
+      "dial": "299",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Grenada",
+      "abbr": "GD",
+      "iso": "GRD",
+      "dial": "1473",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Guadeloupe",
+      "abbr": "GP",
+      "iso": "GLP",
+      "dial": "590",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Guam",
+      "abbr": "GU",
+      "iso": "GUM",
+      "dial": "1671",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Guatemala",
+      "abbr": "GT",
+      "iso": "GTM",
+      "dial": "502",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Guernsey",
+      "abbr": "GG",
+      "iso": "GGY",
+      "dial": "441481",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Guinea",
+      "abbr": "GN",
+      "iso": "GIN",
+      "dial": "224",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Guinea-Bissau",
+      "abbr": "GW",
+      "iso": "GNB",
+      "dial": "245",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Guyana",
+      "abbr": "GY",
+      "iso": "GUY",
+      "dial": "592",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Haiti",
+      "abbr": "HT",
+      "iso": "HTI",
+      "dial": "509",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Heard Island and McDonald Islands",
+      "abbr": "HM",
+      "iso": "HMD",
+      "dial": "672",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Honduras",
+      "abbr": "HN",
+      "iso": "HND",
+      "dial": "504",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Hungary",
+      "abbr": "HU",
+      "iso": "HUN",
+      "dial": "36",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Iceland",
+      "abbr": "IS",
+      "iso": "ISL",
+      "dial": "354",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "India",
+      "abbr": "IN",
+      "iso": "IND",
+      "dial": "91",
+      "area_type": 4,
+      "api_domain": "in-api.myviewcloud.com"
+    },
+    {
+      "name": "Indonesia",
+      "abbr": "ID",
+      "iso": "IDN",
+      "dial": "62",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Iraq",
+      "abbr": "IQ",
+      "iso": "IRQ",
+      "dial": "964",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Ireland",
+      "abbr": "IE",
+      "iso": "IRL",
+      "dial": "353",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Isle of Man",
+      "abbr": "IM",
+      "iso": "IMN",
+      "dial": "441624",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Israel",
+      "abbr": "IL",
+      "iso": "ISR",
+      "dial": "972",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Italy",
+      "abbr": "IT",
+      "iso": "ITA",
+      "dial": "39",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Jamaica",
+      "abbr": "JM",
+      "iso": "JAM",
+      "dial": "1876",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Japan",
+      "abbr": "JP",
+      "iso": "JPN",
+      "dial": "81",
+      "area_type": 6,
+      "api_domain": "kr-api.myviewcloud.com"
+    },
+    {
+      "name": "Jersey",
+      "abbr": "JE",
+      "iso": "JEY",
+      "dial": "441534",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Jordan",
+      "abbr": "JO",
+      "iso": "JOR",
+      "dial": "962",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Kazakhstan",
+      "abbr": "KZ",
+      "iso": "KAZ",
+      "dial": "7",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Kenya",
+      "abbr": "KE",
+      "iso": "KEN",
+      "dial": "254",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Kiribati",
+      "abbr": "KI",
+      "iso": "KIR",
+      "dial": "686",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Kosovo",
+      "abbr": "XK",
+      "iso": "XKS",
+      "dial": "386",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Kuwait",
+      "abbr": "KW",
+      "iso": "KWT",
+      "dial": "965",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Kyrgyzstan",
+      "abbr": "KG",
+      "iso": "KGZ",
+      "dial": "996",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Laos",
+      "abbr": "LA",
+      "iso": "LAO",
+      "dial": "856",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Latvia",
+      "abbr": "LV",
+      "iso": "LVA",
+      "dial": "371",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Lebanon",
+      "abbr": "LB",
+      "iso": "LBN",
+      "dial": "961",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Lesotho",
+      "abbr": "LS",
+      "iso": "LSO",
+      "dial": "266",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Liberia",
+      "abbr": "LR",
+      "iso": "LBR",
+      "dial": "231",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Libya",
+      "abbr": "LY",
+      "iso": "LBY",
+      "dial": "218",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Liechtenstein",
+      "abbr": "LI",
+      "iso": "LIE",
+      "dial": "423",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Lithuania",
+      "abbr": "LT",
+      "iso": "LTU",
+      "dial": "370",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Luxembourg",
+      "abbr": "LU",
+      "iso": "LUX",
+      "dial": "352",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Macao, China",
+      "abbr": "MO",
+      "iso": "MAC",
+      "dial": "853",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Macedonia",
+      "abbr": "MK",
+      "iso": "MKD",
+      "dial": "389",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Madagascar",
+      "abbr": "MG",
+      "iso": "MDG",
+      "dial": "261",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Malawi",
+      "abbr": "MW",
+      "iso": "MWI",
+      "dial": "265",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Malaysia",
+      "abbr": "MY",
+      "iso": "MYS",
+      "dial": "60",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Maldives",
+      "abbr": "MV",
+      "iso": "MDV",
+      "dial": "960",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Mali",
+      "abbr": "ML",
+      "iso": "MLI",
+      "dial": "223",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Malta",
+      "abbr": "MT",
+      "iso": "MLT",
+      "dial": "356",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Malvinas Islands (Falklands)",
+      "abbr": "FK",
+      "iso": "FLK",
+      "dial": "500",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Marshall Islands",
+      "abbr": "MH",
+      "iso": "MHL",
+      "dial": "692",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Martinique",
+      "abbr": "MQ",
+      "iso": "MTQ",
+      "dial": "596",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Mauritania",
+      "abbr": "MR",
+      "iso": "MRT",
+      "dial": "222",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Mauritius",
+      "abbr": "MU",
+      "iso": "MUS",
+      "dial": "230",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Mayotte",
+      "abbr": "YT",
+      "iso": "MYT",
+      "dial": "262",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Mexico",
+      "abbr": "MX",
+      "iso": "MEX",
+      "dial": "52",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Moldova",
+      "abbr": "MD",
+      "iso": "MDA",
+      "dial": "373",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Monaco",
+      "abbr": "MC",
+      "iso": "MCO",
+      "dial": "377",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Mongolia",
+      "abbr": "MN",
+      "iso": "MNG",
+      "dial": "976",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Monserrate",
+      "abbr": "MS",
+      "iso": "MSR",
+      "dial": "1664",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Montenegro",
+      "abbr": "ME",
+      "iso": "MNE",
+      "dial": "382",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Morocco",
+      "abbr": "MA",
+      "iso": "MAR",
+      "dial": "212",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Mozambique",
+      "abbr": "MZ",
+      "iso": "MOZ",
+      "dial": "258",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Myanmar",
+      "abbr": "MM",
+      "iso": "MMR",
+      "dial": "95",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Namibia",
+      "abbr": "NA",
+      "iso": "NAM",
+      "dial": "264",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Nauru",
+      "abbr": "NR",
+      "iso": "NRU",
+      "dial": "674",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Nepal",
+      "abbr": "NP",
+      "iso": "NPL",
+      "dial": "977",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Netherlands",
+      "abbr": "NL",
+      "iso": "NLD",
+      "dial": "31",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "New Caledonia",
+      "abbr": "NC",
+      "iso": "NCL",
+      "dial": "687",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "New Zealand",
+      "abbr": "NZ",
+      "iso": "NZL",
+      "dial": "64",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Nicaragua",
+      "abbr": "NI",
+      "iso": "NIC",
+      "dial": "505",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Niger",
+      "abbr": "NE",
+      "iso": "NER",
+      "dial": "227",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Nigeria",
+      "abbr": "NG",
+      "iso": "NGA",
+      "dial": "234",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Niue",
+      "abbr": "NU",
+      "iso": "NIU",
+      "dial": "683",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Norfolk Island",
+      "abbr": "NF",
+      "iso": "NFK",
+      "dial": "672",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "North Korea",
+      "abbr": "KP",
+      "iso": "PRK",
+      "dial": "850",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Northern Mariana Islands",
+      "abbr": "MP",
+      "iso": "MNP",
+      "dial": "1670",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Norway",
+      "abbr": "NO",
+      "iso": "NOR",
+      "dial": "47",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Oman",
+      "abbr": "OM",
+      "iso": "OMN",
+      "dial": "968",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Pakistan",
+      "abbr": "PK",
+      "iso": "PAK",
+      "dial": "92",
+      "area_type": 5,
+      "api_domain": "ae-api.myviewcloud.com"
+    },
+    {
+      "name": "Palau",
+      "abbr": "PW",
+      "iso": "PLW",
+      "dial": "680",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Palestine",
+      "abbr": "PS",
+      "iso": "PSE",
+      "dial": "970",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Panama",
+      "abbr": "PA",
+      "iso": "PAN",
+      "dial": "507",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Papua New Guinea",
+      "abbr": "PG",
+      "iso": "PNG",
+      "dial": "675",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Paraguay",
+      "abbr": "PY",
+      "iso": "PRY",
+      "dial": "595",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Peru",
+      "abbr": "PE",
+      "iso": "PER",
+      "dial": "51",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Philippine",
+      "abbr": "PH",
+      "iso": "PHL",
+      "dial": "63",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Pitcairn Islands",
+      "abbr": "PN",
+      "iso": "PCN",
+      "dial": "64",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Poland",
+      "abbr": "PL",
+      "iso": "POL",
+      "dial": "48",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Portugal",
+      "abbr": "PT",
+      "iso": "PRT",
+      "dial": "351",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Puerto Rico",
+      "abbr": "PR",
+      "iso": "PRI",
+      "dial": "1787",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Qatar",
+      "abbr": "QA",
+      "iso": "QAT",
+      "dial": "974",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Republic of Andorra",
+      "abbr": "AD",
+      "iso": "AND",
+      "dial": "376",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Republic of the Congo",
+      "abbr": "CG",
+      "iso": "COG",
+      "dial": "242",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Reunion",
+      "abbr": "RE",
+      "iso": "REU",
+      "dial": "262",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Romania",
+      "abbr": "RO",
+      "iso": "ROU",
+      "dial": "40",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Russia",
+      "abbr": "RU",
+      "iso": "RUS",
+      "dial": "7",
+      "area_type": 16,
+      "api_domain": "pj-api.myviewcloud.com"
+    },
+    {
+      "name": "Rwanda",
+      "abbr": "RW",
+      "iso": "RWA",
+      "dial": "250",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Barthelemy",
+      "abbr": "BL",
+      "iso": "BLM",
+      "dial": "590",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Kitts and Nevis",
+      "abbr": "KN",
+      "iso": "KNA",
+      "dial": "1869",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Lucia",
+      "abbr": "LC",
+      "iso": "LCA",
+      "dial": "1758",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Martin",
+      "abbr": "MF",
+      "iso": "MAF",
+      "dial": "590",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Pierre and Miquelon",
+      "abbr": "PM",
+      "iso": "SPM",
+      "dial": "508",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Saint Vincent and the Grenadines",
+      "abbr": "VC",
+      "iso": "VCT",
+      "dial": "1784",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Salvador",
+      "abbr": "SV",
+      "iso": "SLV",
+      "dial": "503",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Samoa",
+      "abbr": "WS",
+      "iso": "WSM",
+      "dial": "685",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "San Marino",
+      "abbr": "SM",
+      "iso": "SMR",
+      "dial": "378",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Sao Tome and Principe",
+      "abbr": "ST",
+      "iso": "STP",
+      "dial": "239",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Saudi Arabia",
+      "abbr": "SA",
+      "iso": "SAU",
+      "dial": "966",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Senegal",
+      "abbr": "SN",
+      "iso": "SEN",
+      "dial": "221",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Serbia",
+      "abbr": "RS",
+      "iso": "SRB",
+      "dial": "381",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Seychelles",
+      "abbr": "SC",
+      "iso": "SYC",
+      "dial": "248",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Sierra Leone",
+      "abbr": "SL",
+      "iso": "SLE",
+      "dial": "232",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Singapore",
+      "abbr": "SG",
+      "iso": "SGP",
+      "dial": "65",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Sint Maarten",
+      "abbr": "SX",
+      "iso": "SXM",
+      "dial": "1721",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Slovakia",
+      "abbr": "SK",
+      "iso": "SVK",
+      "dial": "421",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Slovenia",
+      "abbr": "SI",
+      "iso": "SVN",
+      "dial": "386",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Solomon Islands",
+      "abbr": "SB",
+      "iso": "SLB",
+      "dial": "677",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Somalia",
+      "abbr": "SO",
+      "iso": "SOM",
+      "dial": "252",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "South Africa",
+      "abbr": "ZA",
+      "iso": "ZAF",
+      "dial": "27",
+      "area_type": 10,
+      "api_domain": "za-api.myviewcloud.com"
+    },
+    {
+      "name": "South Georgia and the South Sandwich Islands",
+      "abbr": "GS",
+      "iso": "SGS",
+      "dial": "500",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "South Korea",
+      "abbr": "KR",
+      "iso": "KOR",
+      "dial": "82",
+      "area_type": 6,
+      "api_domain": "kr-api.myviewcloud.com"
+    },
+    {
+      "name": "South Sudan",
+      "abbr": "SS",
+      "iso": "SSD",
+      "dial": "211",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Spain",
+      "abbr": "ES",
+      "iso": "ESP",
+      "dial": "34",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Sri Lanka",
+      "abbr": "LK",
+      "iso": "LKA",
+      "dial": "94",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "St. Helena",
+      "abbr": "SH",
+      "iso": "SHN",
+      "dial": "290",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Sudan",
+      "abbr": "SD",
+      "iso": "SDN",
+      "dial": "249",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Suriname",
+      "abbr": "SR",
+      "iso": "SUR",
+      "dial": "597",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Svalbard and Jan Mayen",
+      "abbr": "SJ",
+      "iso": "SJM",
+      "dial": "4779",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Swaziland",
+      "abbr": "SZ",
+      "iso": "SWZ",
+      "dial": "268",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Sweden",
+      "abbr": "SE",
+      "iso": "SWE",
+      "dial": "46",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Switzerland",
+      "abbr": "CH",
+      "iso": "CHE",
+      "dial": "41",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Syria",
+      "abbr": "SY",
+      "iso": "SYR",
+      "dial": "963",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Taiwan, China",
+      "abbr": "TW",
+      "iso": "TWN",
+      "dial": "886",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "Tajikistan",
+      "abbr": "TJ",
+      "iso": "TJK",
+      "dial": "992",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Tanzania",
+      "abbr": "TZ",
+      "iso": "TZA",
+      "dial": "255",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Thailand",
+      "abbr": "TH",
+      "iso": "THA",
+      "dial": "66",
+      "area_type": 7,
+      "api_domain": "sg-api.myviewcloud.com"
+    },
+    {
+      "name": "The British Virgin Islands",
+      "abbr": "VG",
+      "iso": "VGB",
+      "dial": "1284",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Togo",
+      "abbr": "TG",
+      "iso": "TGO",
+      "dial": "228",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Tokelau",
+      "abbr": "TK",
+      "iso": "TKL",
+      "dial": "690",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Tonga",
+      "abbr": "TO",
+      "iso": "TON",
+      "dial": "676",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Trinidad and Tobago",
+      "abbr": "TT",
+      "iso": "TTO",
+      "dial": "1868",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Tunisia",
+      "abbr": "TN",
+      "iso": "TUN",
+      "dial": "216",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Turkey",
+      "abbr": "TR",
+      "iso": "TUR",
+      "dial": "90",
+      "area_type": 12,
+      "api_domain": "tr-api.myviewcloud.com"
+    },
+    {
+      "name": "Turkmenistan",
+      "abbr": "TM",
+      "iso": "TKM",
+      "dial": "993",
+      "area_type": 15,
+      "api_domain": "tiandy.com.tm"
+    },
+    {
+      "name": "Turks and Caicos Islands",
+      "abbr": "TC",
+      "iso": "TCA",
+      "dial": "1649",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Tuvalu",
+      "abbr": "TV",
+      "iso": "TUV",
+      "dial": "688",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "U.S",
+      "abbr": "US",
+      "iso": "USA",
+      "dial": "1",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "U.S. Minor Outlying Islands",
+      "abbr": "UM",
+      "iso": "UMI",
+      "dial": "246",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "UAE",
+      "abbr": "AE",
+      "iso": "ARE",
+      "dial": "971",
+      "area_type": 5,
+      "api_domain": "ae-api.myviewcloud.com"
+    },
+    {
+      "name": "Uganda",
+      "abbr": "UG",
+      "iso": "UGA",
+      "dial": "256",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "UK",
+      "abbr": "GB",
+      "iso": "GBR",
+      "dial": "44",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Ukraine",
+      "abbr": "UA",
+      "iso": "UKR",
+      "dial": "380",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "United States Virgin Islands",
+      "abbr": "VI",
+      "iso": "VIR",
+      "dial": "1340",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Uruguay",
+      "abbr": "UY",
+      "iso": "URY",
+      "dial": "598",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Uzbekistan",
+      "abbr": "UZ",
+      "iso": "UZB",
+      "dial": "998",
+      "area_type": 11,
+      "api_domain": "ru-api.myviewcloud.com"
+    },
+    {
+      "name": "Vanuatu",
+      "abbr": "VU",
+      "iso": "VUT",
+      "dial": "678",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Vatican",
+      "abbr": "VA",
+      "iso": "VAT",
+      "dial": "379",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Venezuela",
+      "abbr": "VE",
+      "iso": "VEN",
+      "dial": "58",
+      "area_type": 2,
+      "api_domain": "us-api.myviewcloud.com"
+    },
+    {
+      "name": "Vietnam",
+      "abbr": "VN",
+      "iso": "VNM",
+      "dial": "84",
+      "area_type": 14,
+      "api_domain": "vn-api.myviewcloud.com"
+    },
+    {
+      "name": "Wallis and Futuna",
+      "abbr": "WF",
+      "iso": "WLF",
+      "dial": "681",
+      "area_type": 8,
+      "api_domain": "au-api.myviewcloud.com"
+    },
+    {
+      "name": "Western Sahara",
+      "abbr": "EH",
+      "iso": "ESH",
+      "dial": "212",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Yemen",
+      "abbr": "YE",
+      "iso": "YEM",
+      "dial": "967",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Zambia",
+      "abbr": "ZM",
+      "iso": "ZMB",
+      "dial": "260",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    },
+    {
+      "name": "Zimbabwe",
+      "abbr": "ZW",
+      "iso": "ZWE",
+      "dial": "263",
+      "area_type": 3,
+      "api_domain": "eur-api.myviewcloud.com"
+    }
+  ]
+}

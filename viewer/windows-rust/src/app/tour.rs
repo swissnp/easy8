@@ -1,0 +1,448 @@
+use super::*;
+
+fn page_items(list: &[Camera], start: usize, size: usize, fill: bool) -> Vec<Camera> {
+    if list.is_empty() {
+        return vec![];
+    }
+    let start = start % list.len();
+    let count = if fill {
+        size
+    } else {
+        size.min(list.len() - start)
+    };
+    (0..count)
+        .map(|i| list[(start + i) % list.len()].clone())
+        .collect()
+}
+fn quality(area: f32, current: u8, zoom: Option<bool>) -> u8 {
+    let large = zoom.unwrap_or(
+        area >= if current == 0 {
+            560. * 315.
+        } else {
+            640. * 360.
+        },
+    );
+    if large {
+        0
+    } else {
+        1
+    }
+}
+
+impl ChannelOneApp {
+    pub(super) fn preferred_stream(&self, idx: usize, sid: &str, ch: u16) -> u8 {
+        if self
+            .sources
+            .iter()
+            .any(|s| s.source_id == sid && s.kind == SourceKind::Rtsp)
+        {
+            return 1;
+        }
+        if self
+            .main_failed
+            .get(&(sid.into(), ch))
+            .is_some_and(|t| t.elapsed().as_secs() < 60)
+        {
+            return 1;
+        }
+        let t = &self.tiles[idx];
+        quality(
+            t.area,
+            t.assignment.as_ref().map_or(1, |a| a.stream),
+            self.maximized_tile.map(|m| m == idx),
+        )
+    }
+
+    pub(super) fn update_quality(&mut self, force: bool) {
+        let mut changed = false;
+        for i in 0..self.layout.count() {
+            if force {
+                self.tiles[i].auto = self.settings.auto_quality;
+            }
+            let Some(a) = self.tiles[i].assignment.as_ref() else {
+                continue;
+            };
+            let stream = if self.tiles[i].auto {
+                self.preferred_stream(i, &a.source_id, a.channel)
+            } else if force {
+                self.settings.default_stream
+            } else {
+                continue;
+            };
+            if a.stream != stream {
+                self.tiles[i].assignment.as_mut().unwrap().stream = stream;
+                self.tiles[i].started = Instant::now();
+                self.tiles[i].last_frame_at = None;
+                changed = true;
+            }
+        }
+        if changed || force {
+            self.warm.clear();
+            self.sync_active_session_channels();
+        }
+    }
+
+    fn tour_playlist(&self) -> Vec<Camera> {
+        self.sources
+            .iter()
+            .filter(|s| {
+                self.settings.rotate_scope != "selected"
+                    || self.selected_source_id.as_ref() == Some(&s.source_id)
+            })
+            .flat_map(|s| s.channels.iter().map(|(ch, _)| (s.source_id.clone(), *ch)))
+            .filter(|key| {
+                !self.settings.skip_inactive
+                    || !self
+                        .skipped
+                        .get(key)
+                        .is_some_and(|t| t.elapsed().as_secs() < 60)
+            })
+            .collect()
+    }
+
+    pub(super) fn tour_total_pages(&self) -> usize {
+        let n = self.tour_playlist().len();
+        let size = self.layout.count().max(1);
+        if self.settings.always_fill && n > size {
+            let (mut a, mut b) = (n, size);
+            while b > 0 {
+                (a, b) = (b, a % b);
+            }
+            n / a
+        } else {
+            n.div_ceil(size).max(1)
+        }
+    }
+
+    fn next_tour_items(&self) -> Vec<Camera> {
+        let pool = self.tour_playlist();
+        let start = self
+            .tour_cursor
+            .as_ref()
+            .and_then(|key| pool.iter().position(|p| p == key))
+            .map_or(0, |n| n + 1);
+        page_items(&pool, start, self.layout.count(), self.settings.always_fill)
+    }
+
+    pub(super) fn apply_tour_page(&mut self, page: usize, ctx: &egui::Context) {
+        self.tour_page = page % self.tour_total_pages();
+        let size = self.layout.count();
+        let items = page_items(
+            &self.tour_playlist(),
+            self.tour_page * size,
+            size,
+            self.settings.always_fill,
+        );
+        self.set_page(items, ctx);
+    }
+
+    fn set_page(&mut self, items: Vec<Camera>, ctx: &egui::Context) {
+        self.tour_cursor = items.last().cloned();
+        let updates = (0..self.layout.count())
+            .map(|i| (i, items.get(i).cloned()))
+            .collect();
+        self.replace_slots(updates, ctx);
+    }
+
+    fn replace_slots(&mut self, updates: Vec<(usize, Option<Camera>)>, ctx: &egui::Context) {
+        let now = Instant::now();
+        // Move a recent frame and GPU texture with an overlapping camera.
+        let mut carry = HashMap::new();
+        for (idx, _) in &updates {
+            let t = &mut self.tiles[*idx];
+            if let (Some(a), Some(at)) = (&t.assignment, t.last_frame_at) {
+                if at.elapsed().as_secs() < 5 && self.sessions.contains_key(&a.source_id) {
+                    carry.insert(
+                        (a.source_id.clone(), a.channel, a.stream, t.rotation_deg),
+                        (t.texture.take(), t.last_frame.take(), t.frame_size, at),
+                    );
+                }
+            }
+        }
+        for (idx, pair) in updates {
+            self.pending.remove(&idx);
+            let stream = pair.as_ref().map(|(id, ch)| {
+                if self.settings.auto_quality {
+                    self.preferred_stream(idx, id, *ch)
+                } else {
+                    self.settings.default_stream
+                }
+            });
+            let tile = &mut self.tiles[idx];
+            if let Some(rec) = tile.recorder.take() {
+                rec.close();
+            }
+            tile.texture = None;
+            tile.last_frame = None;
+            tile.last_frame_at = None;
+            tile.frame_size = (0, 0);
+            tile.assignment = None;
+            if let Some((id, ch)) = pair {
+                let st = stream.unwrap();
+                tile.auto = self.settings.auto_quality;
+                tile.assignment = Some(TileAssignment {
+                    source_id: id.clone(),
+                    channel: ch,
+                    stream: st,
+                });
+                tile.started = now;
+                if let Some((texture, frame, size, at)) =
+                    carry.remove(&(id.clone(), ch, st, tile.rotation_deg))
+                {
+                    tile.texture = texture;
+                    tile.last_frame = frame;
+                    tile.frame_size = size;
+                    tile.last_frame_at = Some(at);
+                } else if let Some((pref, Some((at, frame)))) = self.warm.remove(&(id, ch)) {
+                    if st == pref && at.elapsed().as_secs() < 5 {
+                        let image = rotate_rgba(&frame, tile.rotation_deg);
+                        tile.frame_size = (image.width, image.height);
+                        tile.texture = Some(ctx.load_texture(
+                            format!("tile_{idx}"),
+                            ColorImage::from_rgba_unmultiplied(
+                                [image.width, image.height],
+                                &image.rgba,
+                            ),
+                            TextureOptions::LINEAR,
+                        ));
+                        tile.last_frame = Some(image);
+                        tile.last_frame_at = Some(at);
+                    }
+                }
+            }
+        }
+        self.warm.clear();
+        self.sync_active_session_channels();
+        let ids: HashSet<_> = self
+            .tiles
+            .iter()
+            .take(self.layout.count())
+            .filter_map(|t| t.assignment.as_ref().map(|a| a.source_id.clone()))
+            .collect();
+        for sid in ids {
+            if !self.sessions.contains_key(&sid) {
+                self.ensure_source_connected(&sid, ctx);
+            }
+        }
+        self.tour_last_tick = now;
+    }
+
+    pub(super) fn stop_tour(&mut self) {
+        self.tour_active = false;
+        self.skipped.clear();
+        self.main_failed.clear();
+        self.warm.clear();
+        self.sync_active_session_channels();
+    }
+
+    fn skip_stalled(&mut self, ctx: &egui::Context) -> bool {
+        let mut waiting = false;
+        let mut fallback = false;
+        let mut empty = vec![];
+        let mut visible = HashSet::new();
+        let mut repeated = vec![];
+        let now = Instant::now();
+        // Allow for queued A cameras before marking them as inactive.
+        let mut startup_delay = HashMap::new();
+        for src in self.sources.iter().filter(|s| s.kind == SourceKind::P2pa) {
+            let Some(recorder) = src
+                .a_client
+                .as_ref()
+                .and_then(|c| c.recorder(&src.device_sn))
+            else {
+                continue;
+            };
+            let interval = recorder.open_interval();
+            for (i, (ch, _)) in self
+                .desired_channels_for_source(&src.source_id)
+                .into_iter()
+                .enumerate()
+            {
+                startup_delay.insert((src.source_id.clone(), ch), interval * i as u32);
+            }
+        }
+        for (i, t) in self.tiles.iter_mut().take(self.layout.count()).enumerate() {
+            let Some(a) = t.assignment.as_mut() else {
+                empty.push(i);
+                continue;
+            };
+            let key = (a.source_id.clone(), a.channel);
+            let ready = self.source_transport.contains_key(&a.source_id);
+            let grace = std::time::Duration::from_secs(if ready { 5 } else { 25 })
+                + startup_delay.get(&key).copied().unwrap_or_default();
+            let stalled = t.last_frame_at.map_or_else(
+                || t.started.elapsed() >= grace,
+                |ts| ts.elapsed().as_secs() >= 5,
+            );
+            if stalled {
+                if t.auto && a.stream == 0 && ready {
+                    self.main_failed.insert(key.clone(), now);
+                    a.stream = 1;
+                    t.started = now;
+                    t.last_frame_at = None;
+                    fallback = true;
+                } else {
+                    self.skipped.insert(key, now);
+                    empty.push(i);
+                    continue;
+                }
+            }
+            waiting |= t.last_frame_at.is_none();
+            if !visible.insert(key.clone()) {
+                repeated.push(i);
+            }
+            self.skipped.remove(&key);
+        }
+        if fallback {
+            self.sync_active_session_channels();
+        }
+        if empty.is_empty() && repeated.is_empty() {
+            return waiting;
+        }
+        let list = self.tour_playlist();
+        let start = self
+            .tour_cursor
+            .as_ref()
+            .and_then(|p| list.iter().position(|x| p == x))
+            .map_or_else(
+                || {
+                    list.iter()
+                        .rposition(|p| visible.contains(p))
+                        .map_or(0, |i| i + 1)
+                },
+                |i| i + 1,
+            );
+        let ordered =
+            if self.settings.always_fill || visible.is_empty() || list.len() <= self.layout.count()
+            {
+                page_items(&list, start, list.len(), true)
+            } else {
+                list[start..].to_vec()
+            };
+        let available: Vec<_> = ordered
+            .iter()
+            .filter(|p| !visible.contains(*p))
+            .cloned()
+            .collect();
+        if self.settings.always_fill {
+            empty.extend(
+                repeated
+                    .into_iter()
+                    .take(available.len().saturating_sub(empty.len())),
+            );
+        }
+        let mut updates = vec![];
+        for (k, i) in empty.into_iter().enumerate() {
+            let mut next = available.get(k).cloned();
+            if next.is_none() && self.settings.always_fill && !ordered.is_empty() {
+                next = Some(ordered[k % ordered.len()].clone());
+            }
+            if next.is_some() || self.tiles[i].assignment.is_some() {
+                if next.is_some() {
+                    self.tour_cursor = next.clone();
+                }
+                updates.push((i, next));
+            }
+        }
+        if !updates.is_empty() {
+            self.replace_slots(updates, ctx);
+            return true;
+        }
+        waiting || list.is_empty()
+    }
+
+    pub(super) fn tour_tick(&mut self, ctx: &egui::Context) {
+        if self.settings.rotate_pause_maximized && self.maximized_tile.is_some() {
+            self.tour_last_tick = Instant::now();
+            return;
+        }
+        if self.settings.skip_inactive && self.skip_stalled(ctx) {
+            return;
+        }
+        let size = self.layout.count();
+        let list = self.tour_playlist();
+        if self.settings.always_fill
+            && !list.is_empty()
+            && self.tiles.iter().take(size).any(|t| t.assignment.is_none())
+        {
+            self.apply_tour_page(self.tour_page, ctx);
+            return;
+        }
+        if list.len() <= size {
+            let visible = self
+                .tiles
+                .iter()
+                .take(size)
+                .filter_map(|t| {
+                    t.assignment
+                        .as_ref()
+                        .map(|a| (a.source_id.clone(), a.channel))
+                })
+                .collect::<HashSet<_>>();
+            if !self.settings.skip_inactive && list.iter().any(|p| !visible.contains(p)) {
+                self.apply_tour_page(0, ctx);
+            }
+            return;
+        }
+        let elapsed = self.tour_last_tick.elapsed().as_secs_f32();
+        let dwell = self.settings.rotate_interval.clamp(3, 300) as f32;
+        if elapsed >= dwell {
+            self.tour_page = (self.tour_page + 1) % self.tour_total_pages();
+            self.set_page(self.next_tour_items(), ctx);
+        } else if self.settings.prefetch
+            && self.warm.is_empty()
+            && dwell - elapsed <= 3f32.min(dwell / 2.)
+        {
+            let mut ids = HashSet::new();
+            for (idx, (id, ch)) in self.next_tour_items().into_iter().enumerate() {
+                if self
+                    .desired_channels_for_source(&id)
+                    .iter()
+                    .any(|(c, _)| *c == ch)
+                {
+                    continue;
+                }
+                let stream = if self.settings.auto_quality {
+                    self.preferred_stream(idx, &id, ch)
+                } else {
+                    self.settings.default_stream
+                };
+                ids.insert(id.clone());
+                self.warm.insert((id, ch), (stream, None));
+            }
+            for sid in ids {
+                self.ensure_source_connected(&sid, ctx);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cyclic_grid() {
+        let list: Vec<_> = (1..=6)
+            .map(|n| (if n < 4 { "A".into() } else { "B".into() }, n))
+            .collect();
+        assert_eq!(
+            page_items(&list, 4, 4, true)
+                .iter()
+                .map(|p| p.1)
+                .collect::<Vec<_>>(),
+            vec![5, 6, 1, 2]
+        );
+        assert_eq!(page_items(&list, 4, 4, false).len(), 2);
+        assert_eq!(page_items(&list, 8, 4, true), list[2..].to_vec());
+        assert_eq!(page_items(&list, 0, 9, true).len(), 9);
+        assert!(page_items(&[], 0, 9, true).is_empty());
+    }
+    #[test]
+    fn automatic_quality() {
+        assert_eq!(quality(640. * 360., 1, None), 0);
+        assert_eq!(quality(580. * 320., 0, None), 0);
+        assert_eq!(quality(580. * 320., 1, None), 1);
+        assert_eq!(quality(100., 1, Some(true)), 0);
+        assert_eq!(quality(100., 0, None), 1);
+    }
+}

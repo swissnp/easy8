@@ -1,0 +1,31 @@
+// SDK 5.5.0.0 Linux x64, ELF VA 0x31a61a. angr 10.0.9. Inferred pseudocode only.
+typedef struct st_71a61a_0 {
+    char padding_0[4];
+    unsigned int field_4;
+    unsigned int field_8;
+    char padding_c[255];
+    char field_10b;
+    char padding_10c[40];
+    unsigned int field_134;
+    unsigned int field_138;
+    char padding_13c[116];
+    unsigned int field_1b0;
+} st_71a61a_0;
+
+int NetClient_StartRecv_V5(unsigned int *a0, st_71a61a_0 *a1, unsigned int a2)
+{
+    long long v0;  // [bp-0x40]
+    long long v1;  // [bp-0x38]
+    unsigned int v2;  // [bp-0xc]
+
+    api_sdk_log_msg("nvssdk_call_in::NetClient_StartRecv_V5");
+    v2 = ::0x5992b0::Inner_StartRecvEx(a0, a1, a2, 0);
+    if (!a0)
+        return v2;
+    if (!a1)
+        return v2;
+    *(unsigned int *)&v1 = a1->field_1b0;
+    *(unsigned int *)&v0 = a1->field_138;
+    api_sdk_log_msg("nvssdk_call_return:NetClient_StartRecv_V5, iRet=%d, RecvID=%u, LogonID=%d, ChanNo=%d, StreamNo=%d, DevIp=%s, m_iFlag=%d, iVideoRenderFlag=%d", v2, *a0, a1->field_4, a1->field_8, a1->field_134, &a1->field_10b, v0, v1);
+    return v2;
+}

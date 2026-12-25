@@ -1,0 +1,261 @@
+// Windows x64 SDK 5.5.0.0, RVA 0x2e43b0, inferred pseudocode, angr 10.0.9
+typedef struct st_1802e43b0_3 {
+    char padding_0[208];
+    struct st_1802e43b0_2 *field_d0;
+} st_1802e43b0_3;
+
+typedef struct st_1802e43b0_1 {
+    char padding_0[32];
+    struct st_1802e43b0_2 *field_20;
+    char padding_28[88];
+    struct st_1802e43b0_2 *field_80;
+    char padding_88[64];
+    struct st_1802e43b0_2 *field_c8;
+    char padding_d0[40];
+    struct st_1802e43b0_2 *field_f8;
+    char padding_100[8];
+    struct st_1802e43b0_2 *field_108;
+} st_1802e43b0_1;
+
+typedef struct st_1802e43b0_0 {
+    char padding_0[8];
+    int field_8;
+    char padding_c[272];
+    int field_11c;
+    char padding_120[20];
+    int field_134;
+    unsigned int field_138;
+    char padding_13c[336];
+    unsigned int field_28c;
+} st_1802e43b0_0;
+
+typedef struct st_1802e43b0_2 {
+    unsigned long long field_0;
+} st_1802e43b0_2;
+
+extern unsigned int g_1807c9758;
+
+unsigned int sub_1802e43b0(unsigned int *a0, unsigned int *a1, st_1802e43b0_0 *a2, long long a3, unsigned int *a4)
+{
+    unsigned int v17;  // eax
+    long long v0;  // [bp-0x68]
+    long long v1;  // [bp-0x60]
+    long long v2;  // [bp-0x58]
+    unsigned int v3;  // [bp-0x48]
+    int v4;  // [bp-0x44]
+    unsigned int v5;  // [bp-0x40]
+    st_1802e43b0_3 **v6;  // [bp-0x38]
+    int v7;  // [bp-0x30]
+    int v8;  // [bp-0x2c]
+    st_1802e43b0_1 **v9;  // [bp-0x28], Other Possible Types: unsigned long long
+    unsigned int v10;  // [bp-0x20]
+    unsigned int v11;  // [bp-0x1c]
+    unsigned int v12;  // [bp-0x18]
+    unsigned int v13;  // [bp-0x14]
+
+    if (!a1)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2687);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2687);
+        return 0xffffffff;
+    }
+    else if (!a2)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2688);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2688);
+        return 0xffffffff;
+    }
+    else if (!a3)
+    {
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2689);
+        sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2689);
+        return 0xffffffff;
+    }
+    else
+    {
+        v7 = a2->field_8;
+        v8 = a2->field_11c;
+        v4 = a2->field_134;
+        v10 = a2->field_138;
+        if (v7 >= 0 && v7 < (int)sub_18024d440(a0))
+        {
+            if (!sub_1802e42e0(a0, v4, v10))
+            {
+                sub_18043ba70();
+                sub_18043ba90();
+                sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2696);
+                sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2696);
+                return 0xffffffdc;
+            }
+            v3 = v7 + sub_18024d440(a0) * v4;
+            v9 = 0;
+            if (v8 >= 6)
+            {
+                if (a0[3000])
+                {
+                    sub_18043ba70();
+                    sub_18043ba90();
+                    sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2702);
+                    sub_18043bb70("CHECK_NOT_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2702);
+                    return 0xfffffffd;
+                }
+                *(char *)&v0 = 0;
+                v9 = sub_1802e09b0(a0, v7, v4, v10, v0);
+            }
+            else
+            {
+                if (v4 < 0 || v4 >= 2)
+                {
+                    sub_18043ba70();
+                    sub_18043ba90();
+                    sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2705);
+                    *(unsigned int *)&v2 = 2;
+                    *(int *)&v0 = v4;
+                    sub_18043bb70("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2705, v0, 0, v2);
+                    return 0xfffffffd;
+                }
+                if (v8 < 1 || v8 >= 4)
+                {
+                    sub_18043ba70();
+                    sub_18043ba90();
+                    sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2706);
+                    *(unsigned int *)&v2 = 4;
+                    *(unsigned int *)&v1 = 1;
+                    *(int *)&v0 = v8;
+                    sub_18043bb70("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2706, v0, v1, v2);
+                    return 0xfffffffd;
+                }
+                *(char *)&v0 = 0;
+                v9 = sub_1802dfca0(a0, v7, v4, v10, v0);
+            }
+            if (!v9)
+            {
+                sub_18043ba70();
+                sub_18043ba90();
+                sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2709);
+                sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2709);
+                return 0xffffffff;
+            }
+            v6 = sub_1800c7ea0(a0);
+            if (!v6)
+            {
+                sub_18043ba70();
+                sub_18043ba90();
+                sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2712);
+                sub_18043bb70("CHECK_EQUAL_RETURN file:%s function:%s line:%d", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2712);
+                return 0xffffffff;
+            }
+            v12 = 3;
+            v11 = 0xffffffff;
+            v5 = sub_1802fdc70(v9);
+            if (v5 == 0xffffffff)
+            {
+                v11 = 0xffffffdd;
+                sub_18000cf90(268435501);
+                sub_18043ba70();
+                sub_18043ba90();
+                sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2721);
+                sub_18043bb70("[CLS_Server::StartRecvVideo] can not get free draw index");
+            }
+            else if ((char)sub_18024cba0(v9))
+            {
+                v11 = 1;
+                *(int *)&v1 = v8;
+                *(unsigned int *)&v0 = a2->field_138;
+                *a1 = sub_18000b080(a0[5192], v7, v4, v5, v0, v1);
+                *a4 = v5;
+                sub_1802fde40(v9, v5, 1);
+                *v9->field_20(v9, *a1, v5, *v9);
+                *v9->field_80(v9, a3);
+                sub_18043b9b0("[CLS_Server::StartRecvVideo] already connect, more draw show, ip=%s, chanNo=%d, iStreamNo=%d.", sub_18024d3e0(a0), v7, v4);
+            }
+            else
+            {
+                v11 = *v9->field_f8(v9, v8);
+                if (v11 == 0xffffffff)
+                {
+                    v11 = 0xffffffdf;
+                    sub_18000cf90(268435502);
+                    sub_18043ba70();
+                    sub_18043ba90();
+                    sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2742);
+                    sub_18043bb70("[CLS_Server::StartRecvVideo] init dataChan failed, ip=%s, chanNo=%d, iStreamNo=%d.", sub_18024d3e0(a0), v7, v4);
+                }
+                else
+                {
+                    if (a0[3000])
+                    {
+                        v11 = sub_1802aa790(v6, a2, v3);
+                        if (!v11)
+                        {
+                            v11 = sub_180301a40(v9, a2, a3);
+                            goto LABEL_1802e4cad;
+                        }
+                    }
+                    v17 = *v6->field_d0(v6);
+                    *v9->field_c8(v9, v17);
+                    v11 = *v9->field_108(v9, a2, a3);
+                    if (v11 == 0xffffffff)
+                    {
+                        v11 = 0xffffffde;
+                        sub_18000cf90(268435502);
+                        sub_18043ba70();
+                        sub_18043ba90();
+                        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2755);
+                        sub_18043bb70("[CLS_Server::StartRecvVideo] pclsDataChan->StartRecv failed, ip=%s, chanNo=%d, iStreamNo=%d.", sub_18024d3e0(a0), v7, v4);
+                    }
+                    else if (v8 == 2 || v8 == 3)
+                    {
+                        a2->field_28c = sub_1802ff8e0(v9);
+                        v11 = sub_1802aa790(v6, a2, v3);
+                        if (v11 == 0xffffffff)
+                        {
+                            v11 = 0xffffffde;
+                            sub_18043ba70();
+                            sub_18043ba90();
+                            sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2766);
+                            sub_18043bb70("[CLS_Server::StartRecvVideo] pCmdChan->StartRecvVideo failed, ip=%s, chanNo=%d, iStreamNo=%d.", sub_18024d3e0(a0), v7, v4);
+                        }
+                        else
+                        {
+                            sub_180301a40(v9, a2, a3);
+                            goto LABEL_1802e4c6b;
+                        }
+                    }
+                    else
+                    {
+LABEL_1802e4c6b:
+LABEL_1802e4cad:
+                        if (g_1807c9758 != 3)
+                            sub_1802ebb00(a0, a2->field_8, &v12, a2->field_134);
+                        if (!v11)
+                        {
+                            *(int *)&v1 = v8;
+                            *(unsigned int *)&v0 = a2->field_138;
+                            v13 = sub_18000b080(a0[5192], v7, v4, v5, v0, v1);
+                            *a1 = v13;
+                            *a4 = v5;
+                            *v9->field_20(v9, v13, v5);
+                            sub_1802da000(v9, v12);
+                            sub_1802fde40(v9, v5, 1);
+                        }
+                    }
+                }
+            }
+            return v11;
+        }
+        sub_18043ba70();
+        sub_18043ba90();
+        sub_18043bab0("file: %s, func:%s, line: %d ", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2695);
+        *(unsigned int *)&v2 = sub_18024d440(a0);
+        *(int *)&v0 = v7;
+        sub_18043bb70("CHECK_NOT_IN_RETURN file:%s function:%s line:%d,(%d, %d, %d)", ".\\Realize_mini\\CLS_Server_mini.cpp", "CLS_Server::StartRecvVideo", 2695, v0, 0, v2);
+        return 0xfffffffd;
+    }
+}
