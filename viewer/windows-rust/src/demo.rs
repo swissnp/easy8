@@ -72,6 +72,7 @@ pub fn populate(s: &mut AppSettings) {
         s.last_grid = Some(View {
             layout: "2x2".into(),
             fill: true,
+            stretch: false,
             slots,
         });
     }

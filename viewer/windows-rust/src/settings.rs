@@ -9,6 +9,13 @@ use std::path::{Path, PathBuf};
 
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleMode {
+    Fit,
+    Fill,
+    Stretch,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedTile {
     pub source: String,
@@ -23,6 +30,8 @@ pub struct SavedTile {
 pub struct View {
     pub layout: String,
     pub fill: bool,
+    #[serde(default)]
+    pub stretch: bool,
     pub slots: Vec<Option<SavedTile>>,
 }
 
@@ -74,6 +83,8 @@ pub struct AppSettings {
     pub rotate_scope: String,
     #[serde(default)]
     pub tour_cameras: BTreeMap<String, Vec<u16>>,
+    #[serde(default)]
+    pub hidden_rotate_cameras: BTreeMap<String, Vec<u16>>,
     #[serde(default = "default_true")]
     pub rotate_pause_maximized: bool,
     #[serde(default)]
@@ -97,9 +108,28 @@ pub struct AppSettings {
     #[serde(default)]
     pub fill: bool,
     #[serde(default)]
+    pub stretch: bool,
+    #[serde(default)]
     pub skip_inactive: bool,
     #[serde(default)]
     pub always_fill: bool,
+}
+
+impl AppSettings {
+    pub fn scale_mode(&self) -> ScaleMode {
+        if self.stretch {
+            ScaleMode::Stretch
+        } else if self.fill {
+            ScaleMode::Fill
+        } else {
+            ScaleMode::Fit
+        }
+    }
+
+    pub fn set_scale_mode(&mut self, mode: ScaleMode) {
+        self.fill = matches!(mode, ScaleMode::Fill);
+        self.stretch = matches!(mode, ScaleMode::Stretch);
+    }
 }
 
 fn default_layout() -> String {
@@ -130,6 +160,7 @@ impl Default for AppSettings {
             rotate_interval: default_rotate_interval(),
             rotate_scope: default_rotate_scope(),
             tour_cameras: BTreeMap::new(),
+            hidden_rotate_cameras: BTreeMap::new(),
             rotate_pause_maximized: true,
             custom_sources: Vec::new(),
             colors: BTreeMap::new(),
@@ -141,6 +172,7 @@ impl Default for AppSettings {
             auto_quality: true,
             prefetch: true,
             fill: false,
+            stretch: false,
             skip_inactive: false,
             always_fill: false,
         }
@@ -202,6 +234,8 @@ mod tests {
         s.layout = "4x3".into();
         s.rotate_interval = 15;
         s.warm_standby = false;
+        s.set_scale_mode(ScaleMode::Stretch);
+        s.hidden_rotate_cameras.insert("b".repeat(64), vec![2, 5]);
         s.recorder_pacing.insert("a".repeat(64), 2);
         s.custom_sources.push(SavedSource {
             source_id: "lan-1".into(),
@@ -220,5 +254,6 @@ mod tests {
 
         let parsed: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, s);
+        assert_eq!(parsed.scale_mode(), ScaleMode::Stretch);
     }
 }

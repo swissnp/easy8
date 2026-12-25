@@ -16,7 +16,7 @@ fn source_swatch(ui: &mut egui::Ui, id: &str, color: &mut [u8; 3]) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.), Sense::click());
     let mut rgb = Color32::from_rgb(color[0], color[1], color[2]);
     ui.painter()
-        .circle_filled(rect.center(), if response.hovered() { 7. } else { 6. }, rgb);
+        .circle_filled(rect.center(), if response.hovered() { 7.5 } else { 6.5 }, rgb);
     let popup = ui.make_persistent_id(("change-color", id));
     if response.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
@@ -385,16 +385,22 @@ impl ChannelOneApp {
                         Stroke::NONE,
                     ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        for (label, fill, tip) in [
-                            ("Fill", true, "Crop edges to fill the tile"),
-                            ("Fit", false, "Show the complete frame"),
+                        let scale_mode = self.settings.scale_mode();
+                        for (label, mode, tip) in [
+                            (
+                                "Stretch",
+                                ScaleMode::Stretch,
+                                "Stretch video to fill the entire tile",
+                            ),
+                            ("Fill", ScaleMode::Fill, "Crop edges to fill the tile"),
+                            ("Fit", ScaleMode::Fit, "Show the complete frame"),
                         ] {
                             if ui
-                                .add(egui::Button::new(label).selected(self.settings.fill == fill))
+                                .add(egui::Button::new(label).selected(scale_mode == mode))
                                 .on_hover_text(tip)
                                 .clicked()
                             {
-                                self.settings.fill = fill;
+                                self.settings.set_scale_mode(mode);
                                 self.save_current_settings();
                             }
                         }
@@ -503,6 +509,7 @@ enum SourceAction {
     Assign(Camera),
     Add(Camera),
     Fill(Camera),
+    ToggleHideRotate(Camera),
     Select(String, Option<u16>),
     Test(String),
     Disconnect(String),
@@ -515,6 +522,7 @@ fn source_menu(
     src: &SourceSpec,
     ch: Option<u16>,
     connected: bool,
+    hidden_from_rotate: bool,
     action: &mut Option<SourceAction>,
 ) {
     let id = &src.source_id;
@@ -528,6 +536,15 @@ fn source_menu(
         }
         if ui.button("Add to next empty tile").clicked() {
             *action = Some(SourceAction::Add((id.clone(), ch)));
+            ui.close_menu();
+        }
+        let rotate_label = if hidden_from_rotate {
+            format!("Include Ch {ch:02} in rotate")
+        } else {
+            format!("Hide Ch {ch:02} from rotate")
+        };
+        if ui.button(rotate_label).clicked() {
+            *action = Some(SourceAction::ToggleHideRotate((id.clone(), ch)));
             ui.close_menu();
         }
         ui.separator();
@@ -810,10 +827,16 @@ impl ChannelOneApp {
             if !query.is_empty() {
                 state.set_open(true);
             }
+            let mut source_rgb = *self
+                .settings
+                .colors
+                .entry(id_key(id))
+                .or_insert(COLORS[0]);
             state
                 .show_header(ui, |ui| {
                     let color = self.settings.colors.entry(id_key(id)).or_insert(COLORS[0]);
                     changed |= source_swatch(ui, id, color);
+                    source_rgb = *color;
                     let response = ui.add(egui::SelectableLabel::new(
                         selected && self.selected_channel.is_none(),
                         RichText::new(&header).size(13.).color(TEXT_MAIN),
@@ -827,14 +850,16 @@ impl ChannelOneApp {
                     if response.double_clicked() {
                         *action = Some(SourceAction::Fill((id.clone(), 1)));
                     }
-                    response.context_menu(|ui| source_menu(ui, src, None, connected, action));
+                    response.context_menu(|ui| source_menu(ui, src, None, connected, false, action));
                 })
                 .body(|ui| {
+                    let dot_color = Color32::from_rgb(source_rgb[0], source_rgb[1], source_rgb[2]);
                     for (ch, cap) in &src.channels {
                         let label = channel_label(*ch, cap);
                         if !show_all && !label.to_lowercase().contains(&query) {
                             continue;
                         }
+                        let hidden_rotate = self.is_hidden_from_rotate(id, *ch);
                         let active = selected && self.selected_channel == Some(*ch);
                         let (row, response) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), 22.),
@@ -852,20 +877,54 @@ impl ChannelOneApp {
                                     },
                                 );
                             }
+                            ui.painter().circle_filled(
+                                row.left_center() + Vec2::new(11., 0.),
+                                2.8,
+                                if hidden_rotate {
+                                    Color32::from_rgba_unmultiplied(
+                                        source_rgb[0],
+                                        source_rgb[1],
+                                        source_rgb[2],
+                                        95,
+                                    )
+                                } else {
+                                    dot_color
+                                },
+                            );
+                            let right_reserve = if hidden_rotate { 54. } else { 4. };
+                            let text_color = if hidden_rotate { TEXT_MUTED } else { TEXT_MAIN };
                             let mut job = egui::text::LayoutJob::simple_singleline(
                                 label,
                                 egui::FontId::proportional(13.),
-                                TEXT_MAIN,
+                                text_color,
                             );
                             job.wrap.max_rows = 1;
-                            job.wrap.max_width = (row.width() - 25.).max(8.);
+                            job.wrap.max_width = (row.width() - 21. - right_reserve).max(8.);
                             job.wrap.break_anywhere = true;
                             let text = ui.fonts(|f| f.layout_job(job));
                             ui.painter().galley(
                                 row.left_center() + Vec2::new(21., -text.size().y * 0.5),
                                 text,
-                                TEXT_MAIN,
+                                text_color,
                             );
+                            if hidden_rotate {
+                                let pill = Rect::from_min_size(
+                                    Pos2::new(row.right() - 48., row.center().y - 7.5),
+                                    Vec2::new(44., 15.),
+                                );
+                                ui.painter().rect_filled(
+                                    pill,
+                                    3.,
+                                    Color32::from_rgba_unmultiplied(45, 58, 72, 200),
+                                );
+                                ui.painter().text(
+                                    pill.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "HIDDEN",
+                                    egui::FontId::proportional(9.),
+                                    TEXT_MUTED,
+                                );
+                            }
                         }
                         response.dnd_set_drag_payload(CameraDrag::Camera((id.clone(), *ch)));
                         if response.secondary_clicked() {
@@ -876,8 +935,14 @@ impl ChannelOneApp {
                         } else if response.clicked() {
                             *action = Some(SourceAction::Assign((id.clone(), *ch)));
                         }
-                        response
-                            .context_menu(|ui| source_menu(ui, src, Some(*ch), connected, action));
+                        let response = if hidden_rotate {
+                            response.on_hover_text("Hidden from rotate (right-click to include)")
+                        } else {
+                            response
+                        };
+                        response.context_menu(|ui| {
+                            source_menu(ui, src, Some(*ch), connected, hidden_rotate, action)
+                        });
                     }
                 });
         }
@@ -936,6 +1001,10 @@ impl ChannelOneApp {
                 } else {
                     self.fill_page(&id, offset, true, ctx);
                 }
+            }
+            SourceAction::ToggleHideRotate((id, ch)) => {
+                let hidden = self.is_hidden_from_rotate(&id, ch);
+                self.set_hidden_from_rotate(&id, ch, !hidden, ctx);
             }
             SourceAction::Test(id) => self.test_source(&id, ctx),
             SourceAction::Disconnect(id) => self.disconnect_source(&id),

@@ -90,8 +90,128 @@ impl ChannelOneApp {
             .collect()
     }
 
+    pub(super) fn is_hidden_from_rotate(&self, source_id: &str, ch: u16) -> bool {
+        self.settings
+            .hidden_rotate_cameras
+            .get(&id_key(source_id))
+            .is_some_and(|list| list.contains(&ch))
+    }
+
+    pub(super) fn hidden_rotate_count(&self) -> usize {
+        self.settings
+            .hidden_rotate_cameras
+            .values()
+            .map(Vec::len)
+            .sum()
+    }
+
+    pub(super) fn set_hidden_from_rotate(
+        &mut self,
+        source_id: &str,
+        ch: u16,
+        hidden: bool,
+        ctx: &egui::Context,
+    ) {
+        let key = id_key(source_id);
+        let changed = if hidden {
+            let entry = self
+                .settings
+                .hidden_rotate_cameras
+                .entry(key)
+                .or_default();
+            if entry.contains(&ch) {
+                false
+            } else {
+                entry.push(ch);
+                entry.sort_unstable();
+                true
+            }
+        } else if let Some(entry) = self.settings.hidden_rotate_cameras.get_mut(&key) {
+            let before = entry.len();
+            entry.retain(|c| *c != ch);
+            let removed = entry.len() != before;
+            if entry.is_empty() {
+                self.settings.hidden_rotate_cameras.remove(&key);
+            }
+            removed
+        } else {
+            false
+        };
+        if !changed {
+            return;
+        }
+        self.apply_hidden_rotate_change(ctx);
+    }
+
+    fn apply_hidden_rotate_change(&mut self, ctx: &egui::Context) {
+        self.warm.clear();
+        if self.tour_active {
+            let size = self.layout.count();
+            let hidden_slots: Vec<usize> = self
+                .tiles
+                .iter()
+                .take(size)
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    t.assignment
+                        .as_ref()
+                        .filter(|a| self.is_hidden_from_rotate(&a.source_id, a.channel))
+                        .map(|_| i)
+                })
+                .collect();
+            if !hidden_slots.is_empty() {
+                let list = self.tour_playlist();
+                if list.is_empty() {
+                    self.apply_tour_page(0, ctx);
+                } else {
+                    let visible: HashSet<Camera> = self
+                        .tiles
+                        .iter()
+                        .take(size)
+                        .enumerate()
+                        .filter(|(i, _)| !hidden_slots.contains(i))
+                        .filter_map(|(_, t)| {
+                            t.assignment
+                                .as_ref()
+                                .map(|a| (a.source_id.clone(), a.channel))
+                        })
+                        .collect();
+                    let start = self
+                        .tour_cursor
+                        .as_ref()
+                        .and_then(|p| list.iter().position(|x| p == x))
+                        .map_or(0, |i| i + 1);
+                    let ordered = page_items(&list, start, list.len(), true);
+                    let available: Vec<_> = ordered
+                        .iter()
+                        .filter(|p| !visible.contains(*p))
+                        .cloned()
+                        .collect();
+                    let mut updates = Vec::with_capacity(hidden_slots.len());
+                    for (k, slot) in hidden_slots.into_iter().enumerate() {
+                        let next = available.get(k).cloned().or_else(|| {
+                            (self.settings.always_fill && !ordered.is_empty())
+                                .then(|| ordered[k % ordered.len()].clone())
+                        });
+                        if let Some(cam) = &next {
+                            self.tour_cursor = Some(cam.clone());
+                        }
+                        updates.push((slot, next));
+                    }
+                    self.replace_slots(updates, false, ctx);
+                }
+            } else {
+                self.sync_active_session_channels();
+            }
+        } else {
+            self.sync_active_session_channels();
+        }
+        self.save_current_settings();
+    }
+
     pub(super) fn tour_scope_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut changed = false;
+        let mut hidden_changed = false;
         for (id, title) in [
             ("active", "Active sources in grid"),
             ("all", "All configured sources"),
@@ -147,6 +267,81 @@ impl ChannelOneApp {
                     }
                 });
         });
+        let hidden_count = self.hidden_rotate_count();
+        ui.menu_button(format!("Hidden from rotate ({hidden_count})"), |ui| {
+            if ui
+                .add_enabled(hidden_count > 0, egui::Button::new("Show all hidden"))
+                .clicked()
+            {
+                self.settings.hidden_rotate_cameras.clear();
+                hidden_changed = true;
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(310.)
+                .show(ui, |ui| {
+                    for source in &self.sources {
+                        let key = id_key(&source.source_id);
+                        ui.push_id(("hide", &key), |ui| {
+                            let src_hidden = self
+                                .settings
+                                .hidden_rotate_cameras
+                                .get(&key)
+                                .map_or(0, Vec::len);
+                            let title = if src_hidden > 0 {
+                                format!("{} ({src_hidden})", source.name)
+                            } else {
+                                source.name.clone()
+                            };
+                            ui.collapsing(title, |ui| {
+                                let mut list = self
+                                    .settings
+                                    .hidden_rotate_cameras
+                                    .get(&key)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let mut edited = false;
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Hide all").clicked() {
+                                        list = source.channels.iter().map(|p| p.0).collect();
+                                        list.sort_unstable();
+                                        edited = true;
+                                    }
+                                    if ui.small_button("Show all").clicked() && !list.is_empty() {
+                                        list.clear();
+                                        edited = true;
+                                    }
+                                });
+                                for (ch, name) in &source.channels {
+                                    let mut is_hidden = list.contains(ch);
+                                    if ui
+                                        .checkbox(&mut is_hidden, format!("{ch:02}  {name}"))
+                                        .changed()
+                                    {
+                                        if is_hidden {
+                                            list.push(*ch);
+                                            list.sort_unstable();
+                                        } else {
+                                            list.retain(|c| c != ch);
+                                        }
+                                        edited = true;
+                                    }
+                                }
+                                if edited {
+                                    if list.is_empty() {
+                                        self.settings.hidden_rotate_cameras.remove(&key);
+                                    } else {
+                                        self.settings
+                                            .hidden_rotate_cameras
+                                            .insert(key.clone(), list);
+                                    }
+                                    hidden_changed = true;
+                                }
+                            });
+                        });
+                    }
+                });
+        });
         if changed {
             self.tour_sources.clear();
             self.skipped.clear();
@@ -155,6 +350,8 @@ impl ChannelOneApp {
                 self.apply_tour_page(0, ctx);
             }
             self.save_current_settings();
+        } else if hidden_changed {
+            self.apply_hidden_rotate_change(ctx);
         }
     }
 
@@ -169,11 +366,16 @@ impl ChannelOneApp {
                 _ => true,
             })
             .flat_map(|s| {
-                let selected = self.settings.tour_cameras.get(&id_key(&s.source_id));
+                let key = id_key(&s.source_id);
+                let selected = self.settings.tour_cameras.get(&key);
+                let hidden = self.settings.hidden_rotate_cameras.get(&key);
                 let all = self.settings.rotate_scope != "custom";
                 s.channels
                     .iter()
-                    .filter(move |(ch, _)| all || selected.is_some_and(|n| n.contains(ch)))
+                    .filter(move |(ch, _)| {
+                        (all || selected.is_some_and(|n| n.contains(ch)))
+                            && !hidden.is_some_and(|h| h.contains(ch))
+                    })
                     .map(|(ch, _)| (s.source_id.clone(), *ch))
             })
             .filter(|key| {

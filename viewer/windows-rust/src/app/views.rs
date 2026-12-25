@@ -37,6 +37,7 @@ impl ChannelOneApp {
         View {
             layout: self.layout.key.clone(),
             fill: self.settings.fill,
+            stretch: self.settings.stretch,
             slots,
         }
     }
@@ -47,7 +48,8 @@ impl ChannelOneApp {
         self.layout = resolve_layout(&view.layout);
         self.maximized_tile = None;
         self.ensure_tile_pool();
-        self.settings.fill = view.fill;
+        self.settings.fill = view.fill && !view.stretch;
+        self.settings.stretch = view.stretch;
         for i in 0..self.tiles.len() {
             self.clear_tile(i);
         }
@@ -453,6 +455,56 @@ mod tests {
         app.tour_last_tick = Instant::now() - Duration::from_secs(8);
         app.tour_tick(&ctx);
         assert_eq!(app.warm.len(), 2);
+        std::fs::remove_file(app.settings_path).unwrap();
+    }
+
+    #[test]
+    fn hide_channel_from_rotate_and_stretch_view_persist() {
+        let ctx = egui::Context::default();
+        let mut app = setup(&ctx);
+        app.tour_active = true;
+        app.apply_tour_page(0, &ctx);
+        assert_eq!(app.tiles[1].assignment.as_ref().unwrap().channel, 2);
+
+        // Hide currently visible home ch 2 while rotating: it leaves the playlist
+        // and is swapped out immediately without resetting other healthy tiles.
+        app.set_hidden_from_rotate("home", 2, true, &ctx);
+        assert!(app.is_hidden_from_rotate("home", 2));
+        assert!(!app.tour_playlist().contains(&("home".into(), 2)));
+        assert_ne!(
+            app.tiles[1]
+                .assignment
+                .as_ref()
+                .map(|a| (a.source_id.as_str(), a.channel)),
+            Some(("home", 2))
+        );
+
+        // Also stays excluded in custom scope.
+        app.settings.rotate_scope = "custom".into();
+        app.settings.tour_cameras.insert(id_key("home"), vec![1, 2, 3]);
+        assert_eq!(
+            app.tour_playlist(),
+            vec![("home".into(), 1), ("home".into(), 3)]
+        );
+
+        // Stretch mode persists on both settings and saved views.
+        app.settings.set_scale_mode(ScaleMode::Stretch);
+        app.settings
+            .views
+            .insert("Wall".into(), app.capture_view());
+        app.save_current_settings();
+
+        let mut restored = ChannelOneApp::from_settings(&ctx, app.settings_path.clone());
+        assert!(restored.is_hidden_from_rotate("home", 2));
+        assert_eq!(restored.settings.scale_mode(), ScaleMode::Stretch);
+        restored.settings.set_scale_mode(ScaleMode::Fit);
+        let wall = restored.settings.views["Wall"].clone();
+        restored.load_view(wall, false, &ctx);
+        assert_eq!(restored.settings.scale_mode(), ScaleMode::Stretch);
+
+        // Unhiding restores the channel to the rotation playlist.
+        restored.set_hidden_from_rotate("home", 2, false, &ctx);
+        assert!(!restored.is_hidden_from_rotate("home", 2));
         std::fs::remove_file(app.settings_path).unwrap();
     }
 }

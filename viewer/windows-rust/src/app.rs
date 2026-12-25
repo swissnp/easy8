@@ -9,9 +9,9 @@ use crate::session::{
     TransportMode,
 };
 use crate::settings::{
-    default_settings_path, load_settings, save_settings, AppSettings, SavedSource,
+    default_settings_path, load_settings, save_settings, AppSettings, SavedSource, SavedTile,
+    ScaleMode, View,
 };
-use crate::settings::{SavedTile, View};
 use crate::{p2pa, vault};
 type SignIn = (CloudAccount, String, Option<p2pa::Login>);
 type AResult = Result<(Arc<p2pa::Client>, p2pa::Login), String>;
@@ -1649,6 +1649,11 @@ impl ChannelOneApp {
         let mut rotate = false;
         let mut switch = false;
         let mut auto = false;
+        let mut toggle_hide_rotate = false;
+        let hidden_rotate = self.tiles[idx]
+            .assignment
+            .as_ref()
+            .is_some_and(|a| self.is_hidden_from_rotate(&a.source_id, a.channel));
         let tile = &self.tiles[idx];
         resp.context_menu(|ui| {
             if let Some(a) = &tile.assignment {
@@ -1668,6 +1673,13 @@ impl ChannelOneApp {
                 }
                 rotate = ui
                     .button(format!("Rotate view 90° ({}°)", tile.rotation_deg))
+                    .clicked();
+                toggle_hide_rotate = ui
+                    .button(if hidden_rotate {
+                        format!("Include Ch {:02} in rotate", a.channel)
+                    } else {
+                        format!("Hide Ch {:02} from rotate", a.channel)
+                    })
                     .clicked();
                 snap = ui.button("Save snapshot (PNG)").clicked();
                 record = ui
@@ -1692,7 +1704,15 @@ impl ChannelOneApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
                 ui.close_menu();
             }
-            if maximize || snap || record || clear || rotate || auto || switch {
+            if maximize
+                || snap
+                || record
+                || clear
+                || rotate
+                || auto
+                || switch
+                || toggle_hide_rotate
+            {
                 ui.close_menu();
             }
         });
@@ -1706,6 +1726,7 @@ impl ChannelOneApp {
             self.quality_dirty = true;
             self.last_motion = Instant::now();
         }
+        let scale_mode = self.settings.scale_mode();
         let tile = &mut self.tiles[idx];
         let area = video_rect.width() * video_rect.height();
         if (tile.area - area).abs() > 1. {
@@ -1719,18 +1740,7 @@ impl ChannelOneApp {
         if let Some(tex) = &tile.texture {
             let raw = tex.size_vec2();
             let turns = (tile.rotation_deg / 90) % 4;
-            let size = if turns % 2 == 1 {
-                Vec2::new(raw.y, raw.x)
-            } else {
-                raw
-            };
-            let ratios = video_rect.size() / size;
-            let scale = if self.settings.fill {
-                ratios.x.max(ratios.y)
-            } else {
-                ratios.x.min(ratios.y)
-            };
-            let draw = Rect::from_center_size(video_rect.center(), size * scale);
+            let draw = video_draw_rect(video_rect, raw, turns, scale_mode);
             // Rotate texture coordinates rather than transforming every RGBA
             // buffer. Hidden cameras only retain a reference to the latest frame.
             let mut mesh = egui::Mesh::with_texture(tex.id());
@@ -1781,6 +1791,8 @@ impl ChannelOneApp {
             .get(&id_key(&a.source_id))
             .copied()
             .unwrap_or(COLORS[0]);
+        let rgb = Color32::from_rgb(color[0], color[1], color[2]);
+        let ch_color = bright_channel_color(color);
         let reserve = if tile.recorder.is_some() {
             if rect.width() >= 150. {
                 58.
@@ -1790,42 +1802,77 @@ impl ChannelOneApp {
         } else {
             10.
         };
-        let label = if rect.width() - reserve < 58. {
-            format!("{:02}", a.channel)
-        } else if rect.width() - reserve < 105. {
-            format!("{:02} · {}", a.channel, name)
+        let font_size = if rect.width() >= 170. { 12.5 } else { 12. };
+        let font = egui::FontId::proportional(font_size);
+        let mut job = egui::text::LayoutJob::default();
+        if rect.width() - reserve < 62. {
+            job.append(
+                &format!("{:02}", a.channel),
+                0.,
+                egui::TextFormat::simple(font, ch_color),
+            );
         } else {
-            format!("Ch {:02} · {}", a.channel, name)
-        };
-
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            label,
-            egui::FontId::proportional(11.),
-            TEXT_MAIN,
-        );
-        job.wrap.max_width = (rect.width() - reserve - 13.).clamp(12., 250.);
+            let ch_text = if rect.width() - reserve < 115. {
+                format!("{:02}", a.channel)
+            } else {
+                format!("Ch {:02}", a.channel)
+            };
+            job.append(&ch_text, 0., egui::TextFormat::simple(font.clone(), ch_color));
+            job.append(
+                " · ",
+                0.,
+                egui::TextFormat::simple(font.clone(), Color32::from_rgb(175, 192, 208)),
+            );
+            job.append(
+                name,
+                0.,
+                egui::TextFormat::simple(font, Color32::from_rgb(248, 251, 255)),
+            );
+        }
+        job.wrap.max_width = (rect.width() - reserve - 18.).clamp(12., 320.);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let galley = ui.fonts(|f| f.layout_job(job));
         let badge = Rect::from_min_size(
             rect.min + Vec2::splat(5.),
-            galley.size() + Vec2::new(12., 6.),
+            galley.size() + Vec2::new(16., 7.),
         );
         if let Some(s) = src.filter(|_| ui.rect_contains_pointer(badge)) {
-            resp.clone().on_hover_text(format!(
-                "Ch {:02} · {} · {}",
-                a.channel,
-                s.name,
-                s.channel_name(a.channel)
-            ));
+            let mut tip = format!("Ch {:02} · {} · {}", a.channel, s.name, s.channel_name(a.channel));
+            if hidden_rotate {
+                tip.push_str(" (hidden from rotate)");
+            }
+            resp.clone().on_hover_text(tip);
         }
-        painter.rect_filled(badge, CornerRadius::same(4), Color32::from_black_alpha(177));
         painter.rect_filled(
-            Rect::from_min_size(badge.min, Vec2::new(3., badge.height())),
-            1.,
-            Color32::from_rgb(color[0], color[1], color[2]),
+            badge,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(8, 12, 18, 215),
         );
-        painter.galley(badge.min + Vec2::new(7., 3.), galley, TEXT_MAIN);
+        painter.rect_filled(
+            Rect::from_min_size(badge.min, Vec2::new(5., badge.height())),
+            CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: 0,
+                se: 0,
+            },
+            rgb,
+        );
+        painter.rect_stroke(
+            badge,
+            CornerRadius::same(4),
+            Stroke::new(
+                1_f32,
+                Color32::from_rgba_unmultiplied(color[0], color[1], color[2], 145),
+            ),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(
+            badge.min + Vec2::new(10., 3.5),
+            galley,
+            Color32::from_rgb(248, 251, 255),
+        );
         if tile.recorder.is_some() {
             if rect.width() >= 150. {
                 let badge = Rect::from_min_size(
@@ -1976,6 +2023,9 @@ impl ChannelOneApp {
         }
         if clear {
             self.clear_tile(idx);
+        }
+        if toggle_hide_rotate {
+            self.set_hidden_from_rotate(&a.source_id, a.channel, !hidden_rotate, ctx);
         }
         let stroke = if resp.dnd_hover_payload::<CameraDrag>().is_some() {
             Stroke::new(3.0_f32, ACCENT_MINT)
@@ -2491,9 +2541,49 @@ fn p2pa_background_allowance(
     (warm_allowed, standby_allowed)
 }
 
+fn video_draw_rect(video_rect: Rect, raw: Vec2, turns: u16, mode: ScaleMode) -> Rect {
+    if mode == ScaleMode::Stretch {
+        return video_rect;
+    }
+    let size = if turns % 2 == 1 {
+        Vec2::new(raw.y, raw.x)
+    } else {
+        raw
+    };
+    let ratios = video_rect.size() / size;
+    let scale = match mode {
+        ScaleMode::Fill => ratios.x.max(ratios.y),
+        ScaleMode::Fit => ratios.x.min(ratios.y),
+        ScaleMode::Stretch => unreachable!(),
+    };
+    Rect::from_center_size(video_rect.center(), size * scale)
+}
+
+fn bright_channel_color(color: [u8; 3]) -> Color32 {
+    let lift = |c: u8| ((c as u16 * 65 + 255 * 35) / 100) as u8;
+    Color32::from_rgb(lift(color[0]), lift(color[1]), lift(color[2]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_draw_rect_supports_fit_fill_and_stretch() {
+        let tile = Rect::from_min_size(Pos2::new(10., 20.), Vec2::new(400., 300.));
+        let raw = Vec2::new(1920., 1080.);
+
+        let fit = video_draw_rect(tile, raw, 0, ScaleMode::Fit);
+        assert!((fit.width() - 400.).abs() < 0.01);
+        assert!((fit.height() - 225.).abs() < 0.01);
+
+        let fill = video_draw_rect(tile, raw, 0, ScaleMode::Fill);
+        assert!((fill.height() - 300.).abs() < 0.01);
+        assert!(fill.width() > 400.);
+
+        assert_eq!(video_draw_rect(tile, raw, 0, ScaleMode::Stretch), tile);
+        assert_eq!(video_draw_rect(tile, raw, 1, ScaleMode::Stretch), tile);
+    }
 
     #[test]
     fn p2pa_background_prioritizes_warm_prefetch_over_standby_up_to_32() {
