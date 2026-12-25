@@ -188,19 +188,24 @@ fn stage(src: &Path, dir: &Path) -> io::Result<()> {
         dir.join("ChOneAEx.exe.config"),
         include_bytes!("../native/runtime.config"),
     )?;
-    fs::create_dir(dir.join("myeasylog.log"))?;
-    fs::File::create(dir.join("log"))?;
+    // Easy7's Windows player requires a writable log directory. A placeholder
+    // file here makes it abort before it can answer the first readiness probe.
+    // Keep all worker output under the per-session Runtime for cleanup.
+    fs::create_dir(dir.join("log"))?;
+    fs::create_dir(dir.join("UpgradeDb"))?;
     for row in include_str!("../native/easy7.sha256").lines() {
         let (sha, name) = row.split_once("  ").unwrap();
         if name.eq_ignore_ascii_case("lvrtmp.dll") {
             continue;
         }
-        let file = fs::read(src.join(name))?;
+        let file = fs::read(src.join(name))
+            .map_err(|e| io::Error::new(e.kind(), format!("Cannot read {name}. {e}")))?;
         if hex::encode(Sha256::digest(&file)) != sha {
-            return Err(io::Error::other("Unexpected Easy7 version"));
+            return Err(io::Error::other(format!("Unexpected version of {name}")));
         }
         match name {
             "NvSmart.db" => {
+                fs::write(dir.join("UpgradeDb/NvSmart.db"), &file)?;
                 for n in ["NvSmart.db", "NvSmart-param.db"] {
                     fs::write(db.join(n), &file)?;
                 }
@@ -222,7 +227,10 @@ fn stage(src: &Path, dir: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-fn launch() -> io::Result<(Runtime, Child)> {
+fn launch() -> Result<(Runtime, Child), String> {
+    start_runtime().map_err(|e| format!("P2P(A) could not start. {e}"))
+}
+fn start_runtime() -> io::Result<(Runtime, Child)> {
     let src = std::env::current_exe()?.with_file_name("p2pa");
     let path = std::env::temp_dir().join(format!("ChannelOne-{:032x}", rand::random::<u128>()));
     fs::create_dir(&path)?;
@@ -261,7 +269,7 @@ fn read_packet(r: &mut impl Read) -> io::Result<Message> {
         words.next().unwrap(),
         words.next().unwrap(),
     );
-    if len > 4194304 + 65536 || kind > 4 {
+    if len > 4194304 + 65536 || kind > 5 || (kind == 5 && len != 0) {
         return Err(io::Error::other("Invalid Easy7 packet"));
     }
     let mut data = vec![0; len as usize];
@@ -346,17 +354,79 @@ impl Drop for Client {
 impl Client {
     pub fn login(creds: &Login, cancelled: &AtomicBool) -> Result<Arc<Self>, String> {
         let country = creds.country()?;
-        let (runtime, child) = launch()
-            .map_err(|_| "P2P(A) runtime unavailable. Extract the complete Windows ZIP.")?;
+        let (runtime, child) = launch()?;
         Self::connect(runtime, child, creds, country, cancelled)
     }
-    fn connect(
+    fn wait_for(
+        &mut self,
+        rx: &mpsc::Receiver<Message>,
+        expected: u32,
+        secs: u64,
+        cancelled: &AtomicBool,
+    ) -> Result<(u32, Vec<u8>), String> {
+        let mut step = match expected {
+            0 => "worker launch",
+            1 => "sign-in",
+            _ => "device list",
+        };
+        let until = Instant::now() + Duration::from_secs(secs);
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("P2P(A) cancelled.".into());
+            }
+            if Instant::now() >= until {
+                return Err(format!("P2P(A) timed out during {step} after {secs}s."));
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((5, arg, _)) if expected == 0 => {
+                    step = match arg {
+                        1 => "loading NvParam.dll",
+                        2 => "loading P2PSDK_A.dll",
+                        3 => "profile initialization",
+                        4 => "profile configuration",
+                        5 => "callback registration",
+                        6 => "SDK initialization",
+                        7 => "player startup",
+                        8 => "direct-only player verification",
+                        9 => "RPC registration",
+                        10 => "stream callback registration",
+                        11 => "loading NvLog.dll",
+                        12 => "loading NvTaskPool.dll",
+                        13 => "loading NvRpc.dll",
+                        14 => "loading sqlite3.dll",
+                        15 => "loading NvDaoC.dll",
+                        _ => "worker startup",
+                    }
+                }
+                Ok((kind, arg, data)) if kind == expected => return Ok((arg, data)),
+                Ok(_) => return Err(format!("P2P(A) unexpected response during {step}.")),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => {
+                    let mut status = None;
+                    for _ in 0..10 {
+                        status = self.child.try_wait().ok().flatten();
+                        if status.is_some() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    let detail = match status.and_then(|s| s.code()).map(|n| n as u32) {
+                        Some(code) if code >> 24 == 0xe1 => {
+                            format!("Windows error {}", code & 0xffffff)
+                        }
+                        Some(code) => format!("exit 0x{code:08X}"),
+                        None => "pipe closed".into(),
+                    };
+                    return Err(format!("P2P(A) stopped during {step} ({detail})."));
+                }
+            }
+        }
+    }
+    fn start(
         runtime: Runtime,
         mut child: Child,
-        creds: &Login,
-        country: Country,
         cancelled: &AtomicBool,
-    ) -> Result<Arc<Self>, String> {
+    ) -> Result<(Self, mpsc::Receiver<Message>), String> {
         let mut reader = child.stdout.take().unwrap();
         let mut client = Client {
             switch_until: Mutex::new(None),
@@ -373,7 +443,7 @@ impl Client {
         let closed = client.closed.clone();
         thread::spawn(move || {
             while let Ok((kind, arg, data)) = read_packet(&mut reader) {
-                if kind >= 3 {
+                if matches!(kind, 3 | 4) {
                     route(&routes, kind, arg, data)
                 } else if tx.send((kind, arg, data)).is_err() {
                     break;
@@ -382,30 +452,34 @@ impl Client {
             closed.store(true, Ordering::Release);
             routes.lock().unwrap().clear();
         });
-        let failed = "Easy7 P2P(A) helper unavailable. V3 remains connected.";
-        let wait = |expected, secs| {
-            let until = Instant::now() + Duration::from_secs(secs);
-            let (kind, arg, data) = loop {
-                if cancelled.load(Ordering::Acquire) || Instant::now() >= until {
-                    return Err(failed);
-                }
-                match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(msg) => break msg,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(_) => return Err(failed),
-                }
-            };
-            if cancelled.load(Ordering::Acquire) {
-                return Err(failed);
-            }
-            if kind != expected {
-                return Err(failed);
-            }
-            Ok((arg, data))
-        };
         let out = client.pipe.get_mut().unwrap();
-        word(out, 40000 + rand::random::<u32>() % 19990).map_err(|_| failed)?;
-        wait(0, 30)?;
+        word(out, 40000 + rand::random::<u32>() % 19990)
+            .map_err(|e| format!("P2P(A) could not initialize the worker pipe. {e}"))?;
+        client.wait_for(&rx, 0, 30, cancelled)?;
+        Ok((client, rx))
+    }
+
+    // Stop at exactly the readiness boundary used by real sign-ins.
+    #[cfg(windows)]
+    pub fn check_startup() -> Result<(), String> {
+        let (runtime, child) = launch()?;
+        let (_client, _rx) = Self::start(runtime, child, &AtomicBool::new(false))?;
+        Ok(())
+    }
+
+    fn connect(
+        runtime: Runtime,
+        child: Child,
+        creds: &Login,
+        country: Country,
+        cancelled: &AtomicBool,
+    ) -> Result<Arc<Self>, String> {
+        let (mut client, rx) = Self::start(runtime, child, cancelled)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("P2P(A) cancelled.".into());
+        }
+        let failed = "P2P(A) worker closed the command pipe.";
+        let out = client.pipe.get_mut().unwrap();
         word(out, 1).map_err(|_| failed)?;
         for s in [
             &creds.username,
@@ -415,17 +489,18 @@ impl Client {
         ] {
             field(out, s).map_err(|_| failed)?;
         }
-        if wait(1, 40)?.0 != 200 {
+        if client.wait_for(&rx, 1, 40, cancelled)?.0 != 200 {
             return Err("Easy7 rejected the P2P(A) sign-in.".into());
         }
-        word(out, 2).map_err(|_| failed)?;
-        let (_, bytes) = wait(2, 65)?;
+        word(client.pipe.get_mut().unwrap(), 2).map_err(|_| failed)?;
+        let (_, bytes) = client.wait_for(&rx, 2, 65, cancelled)?;
         client.devices =
             parse(&serde_json::from_slice(&bytes).map_err(|_| "Invalid P2P(A) response.")?)?;
         for recorder in &client.devices {
             if cancelled.load(Ordering::Acquire) {
                 return Err(failed.into());
             }
+            let out = client.pipe.get_mut().unwrap();
             word(out, 6)
                 .and_then(|_| field(out, &recorder.id))
                 .map_err(|_| failed)?;
@@ -555,6 +630,38 @@ mod tests {
             word(&mut buf, n).unwrap();
             assert!(read_packet(&mut &buf[..]).is_err());
         }
+        let mut packet = Vec::new();
+        for n in [5, 3, 1] {
+            word(&mut packet, n).unwrap();
+        }
+        packet.push(0);
+        assert!(read_packet(&mut &packet[..]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_error_before_login_reports_stage_and_exit() {
+        let child = Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import struct,sys,select
+assert len(sys.stdin.buffer.read(4)) == 4
+sys.stdout.buffer.write(struct.pack('<III',5,3,0))
+sys.stdout.buffer.flush()
+assert not select.select([sys.stdin], [], [], 0.1)[0]
+sys.exit(2)
+"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let err = Client::start(runtime(), child, &AtomicBool::new(false))
+            .err()
+            .expect("progress must not authorize login");
+        assert!(err.contains("profile initialization"), "{err}");
+        assert!(err.contains("exit 0x00000002"), "{err}");
     }
 
     #[test]
@@ -568,6 +675,9 @@ mod tests {
         assert!(dir.0.join("ChOneAEx.exe").is_file());
         assert!(dir.0.join("Microsoft.VC90.CRT/msvcr90.dll").is_file());
         assert!(dir.0.join("Db/NvSmart-param.db").is_file());
+        assert!(dir.0.join("log").is_dir());
+        assert!(!dir.0.join("myeasylog.log").exists());
+        assert!(dir.0.join("UpgradeDb/NvSmart.db").is_file());
         #[cfg(not(windows))]
         assert!(!dir.0.join("lvrtmp.dll").exists());
         let empty = runtime();
@@ -592,6 +702,9 @@ def packet(kind,arg=0,data=b''):
     w.write(struct.pack('<III',kind,arg,len(data))+data)
     w.flush()
 assert 40000<=num()<60000
+packet(5,3)
+packet(5,8)
+packet(5,10)
 packet(0)
 assert num()==1 and [field() for i in range(3)]==['sample','fake only','TH'] and field()
 packet(1,200)
