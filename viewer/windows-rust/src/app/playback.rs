@@ -161,11 +161,22 @@ impl ChannelOneApp {
             }
         }
         for ((id, ch), indices) in groups {
+            let freeze_secs = if self.tour_active
+                && self.settings.skip_inactive
+                && self
+                    .sources
+                    .iter()
+                    .any(|s| s.source_id == id && s.kind == SourceKind::P2pa)
+            {
+                11
+            } else {
+                FREEZE_SECONDS
+            };
             if indices.iter().any(|&i| {
                 let t = &self.tiles[i];
                 t.last_frame_at.map_or_else(
                     || t.started.elapsed().as_secs() < 30,
-                    |at| at.elapsed().as_secs() < FREEZE_SECONDS,
+                    |at| at.elapsed().as_secs() < freeze_secs,
                 )
             }) {
                 continue;

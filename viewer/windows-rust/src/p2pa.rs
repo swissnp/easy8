@@ -4,11 +4,11 @@ use crate::easylive::{load_countries, Country};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc, Mutex,
@@ -250,11 +250,24 @@ fn start_runtime() -> io::Result<(Runtime, Child)> {
         .spawn()?;
     Ok((runtime, child))
 }
+const MAX_EARLY_FRAMES: usize = 32;
+const EARLY_FRAME_TTL: Duration = Duration::from_secs(5);
+const ACCOUNT_STALL_FAILURES: u32 = 4;
+const ACCOUNT_STALL_IDLE: Duration = Duration::from_secs(20);
+
 struct Route {
     host: String,
     cam: String,
+    quality: u8,
     connection: Option<u32>,
     sink: mpsc::SyncSender<Vec<u8>>,
+}
+struct EarlyPacket {
+    at: Instant,
+    host: String,
+    cam: String,
+    connection: u32,
+    payload: Vec<u8>,
 }
 type Routes = Arc<Mutex<HashMap<u32, Route>>>;
 type Message = (u32, u32, Vec<u8>);
@@ -276,12 +289,35 @@ fn read_packet(r: &mut impl Read) -> io::Result<Message> {
     r.read_exact(&mut data)?;
     Ok((kind, arg, data))
 }
-fn route(routes: &Routes, kind: u32, arg: u32, mut data: Vec<u8>) {
+fn route(
+    routes: &Routes,
+    early: &mut VecDeque<EarlyPacket>,
+    last_packet: &Mutex<Instant>,
+    zero_packet_failures: &AtomicU32,
+    stalled_channels: &Mutex<HashSet<(String, u16)>>,
+    kind: u32,
+    arg: u32,
+    mut data: Vec<u8>,
+) {
     if kind == 3 {
         let mut map = routes.lock().unwrap();
         if let Ok(id) = data.as_slice().try_into() {
+            let id = u32::from_le_bytes(id);
             if let Some(r) = map.get_mut(&arg) {
-                r.connection = Some(u32::from_le_bytes(id))
+                r.connection = Some(id);
+                let now = Instant::now();
+                let mut kept = VecDeque::with_capacity(early.len());
+                while let Some(pkt) = early.pop_front() {
+                    if now.saturating_duration_since(pkt.at) > EARLY_FRAME_TTL {
+                        continue;
+                    }
+                    if pkt.connection == id && pkt.host == r.host && pkt.cam == r.cam {
+                        let _ = r.sink.try_send(pkt.payload);
+                    } else {
+                        kept.push_back(pkt);
+                    }
+                }
+                *early = kept;
             }
         } else {
             map.remove(&arg);
@@ -299,14 +335,44 @@ fn route(routes: &Routes, kind: u32, arg: u32, mut data: Vec<u8>) {
         else {
             return;
         };
-        for r in routes.lock().unwrap().values() {
-            if r.connection == Some(id)
-                && r.host == text(&meta["hostId"])
-                && r.cam == text(&meta["channelId"])
-            {
-                let _ = r.sink.try_send(data.split_off(arg as usize));
-                break;
+        let host = text(&meta["hostId"]);
+        let cam = text(&meta["channelId"]);
+        let payload = data.split_off(arg as usize);
+        let now = Instant::now();
+        *last_packet.lock().unwrap() = now;
+        zero_packet_failures.store(0, Ordering::Release);
+        stalled_channels.lock().unwrap().clear();
+        let map = routes.lock().unwrap();
+        let mut pending_match = false;
+        for r in map.values() {
+            if r.host == host && r.cam == cam {
+                if r.connection == Some(id) {
+                    let _ = r.sink.try_send(payload);
+                    return;
+                }
+                if r.connection.is_none() {
+                    pending_match = true;
+                }
             }
+        }
+        drop(map);
+        if pending_match {
+            while early
+                .front()
+                .is_some_and(|p| now.saturating_duration_since(p.at) > EARLY_FRAME_TTL)
+            {
+                early.pop_front();
+            }
+            if early.len() >= MAX_EARLY_FRAMES {
+                early.pop_front();
+            }
+            early.push_back(EarlyPacket {
+                at: now,
+                host: host.into(),
+                cam: cam.into(),
+                connection: id,
+                payload,
+            });
         }
     }
 }
@@ -321,12 +387,15 @@ fn field(out: &mut impl Write, s: &str) -> io::Result<()> {
     out.write_all(s.as_bytes())
 }
 pub struct Client {
-    child: Child,
+    child: Mutex<Child>,
     switch_until: Mutex<Option<Instant>>,
-    pipe: Mutex<ChildStdin>,
+    cmd_tx: mpsc::SyncSender<Vec<u8>>,
     next: AtomicU32,
     routes: Routes,
     closed: Arc<AtomicBool>,
+    last_packet: Arc<Mutex<Instant>>,
+    zero_packet_failures: Arc<AtomicU32>,
+    stalled_channels: Arc<Mutex<HashSet<(String, u16)>>>,
     pub devices: Vec<Recorder>,
     _runtime: Runtime,
 }
@@ -337,18 +406,17 @@ impl std::fmt::Debug for Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Ok(p) = self.pipe.get_mut() {
-            let _ = word(p, 5);
-        }
+        let _ = self.cmd_tx.try_send(5u32.to_le_bytes().to_vec());
         let start = Instant::now();
+        let mut child = self.child.lock().unwrap();
         while start.elapsed() < Duration::from_secs(2) {
-            if let Ok(Some(_)) = self.child.try_wait() {
+            if let Ok(Some(_)) = child.try_wait() {
                 return;
             }
             thread::sleep(Duration::from_millis(40));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 impl Client {
@@ -356,6 +424,52 @@ impl Client {
         let country = creds.country()?;
         let (runtime, child) = launch()?;
         Self::connect(runtime, child, creds, country, cancelled)
+    }
+    fn send_cmd(&self, bytes: Vec<u8>) -> Result<(), ()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(());
+        }
+        self.cmd_tx.try_send(bytes).map_err(|_| {
+            self.invalidate();
+        })
+    }
+    pub fn invalidate(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.routes.lock().unwrap().clear();
+        let _ = self.cmd_tx.try_send(5u32.to_le_bytes().to_vec());
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+        }
+    }
+    pub fn observe_stream_failure(&self, host: &str, channel: u16, had_recent_packet: bool) {
+        self.observe_stream_failure_within(host, channel, had_recent_packet, ACCOUNT_STALL_IDLE);
+    }
+    fn observe_stream_failure_within(
+        &self,
+        host: &str,
+        channel: u16,
+        had_recent_packet: bool,
+        idle_limit: Duration,
+    ) {
+        if had_recent_packet {
+            return;
+        }
+        let stalled_count = {
+            let mut set = self.stalled_channels.lock().unwrap();
+            set.insert((host.into(), channel));
+            set.len()
+        };
+        let failures = self.zero_packet_failures.fetch_add(1, Ordering::AcqRel) + 1;
+        let total_cameras: usize = self.devices.iter().map(|d| d.cameras.len()).sum();
+        let min_channels = total_cameras.clamp(1, 2);
+        if failures >= ACCOUNT_STALL_FAILURES
+            && stalled_count >= min_channels
+            && self.last_packet.lock().unwrap().elapsed() >= idle_limit
+        {
+            self.invalidate();
+        }
     }
     fn wait_for(
         &mut self,
@@ -404,7 +518,7 @@ impl Client {
                 Err(_) => {
                     let mut status = None;
                     for _ in 0..10 {
-                        status = self.child.try_wait().ok().flatten();
+                        status = self.child.lock().unwrap().try_wait().ok().flatten();
                         if status.is_some() {
                             break;
                         }
@@ -426,44 +540,75 @@ impl Client {
         runtime: Runtime,
         mut child: Child,
         cancelled: &AtomicBool,
-    ) -> Result<(Self, mpsc::Receiver<Message>), String> {
+    ) -> Result<(Self, mpsc::Receiver<Message>, Arc<AtomicBool>), String> {
         let mut reader = child.stdout.take().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Vec<u8>>(256);
+        let closed = Arc::new(AtomicBool::new(false));
+        let writer_closed = closed.clone();
+        thread::spawn(move || {
+            while let Ok(bytes) = cmd_rx.recv() {
+                if stdin.write_all(&bytes).is_err() || stdin.flush().is_err() {
+                    writer_closed.store(true, Ordering::Release);
+                    break;
+                }
+            }
+        });
+        let last_packet = Arc::new(Mutex::new(Instant::now()));
+        let zero_packet_failures = Arc::new(AtomicU32::new(0));
+        let stalled_channels = Arc::new(Mutex::new(HashSet::new()));
         let mut client = Client {
             switch_until: Mutex::new(None),
-            pipe: Mutex::new(child.stdin.take().unwrap()),
-            child,
+            cmd_tx,
+            child: Mutex::new(child),
             next: AtomicU32::new(1),
             routes: Default::default(),
-            closed: Default::default(),
+            closed: closed.clone(),
+            last_packet: last_packet.clone(),
+            zero_packet_failures: zero_packet_failures.clone(),
+            stalled_channels: stalled_channels.clone(),
             devices: vec![],
             _runtime: runtime,
         };
         let (tx, rx) = mpsc::channel();
         let routes = client.routes.clone();
-        let closed = client.closed.clone();
+        let connected = Arc::new(AtomicBool::new(false));
+        let ready = connected.clone();
         thread::spawn(move || {
+            let mut early = VecDeque::new();
             while let Ok((kind, arg, data)) = read_packet(&mut reader) {
                 if matches!(kind, 3 | 4) {
-                    route(&routes, kind, arg, data)
-                } else if tx.send((kind, arg, data)).is_err() {
+                    route(
+                        &routes,
+                        &mut early,
+                        &last_packet,
+                        &zero_packet_failures,
+                        &stalled_channels,
+                        kind,
+                        arg,
+                        data,
+                    )
+                } else if tx.send((kind, arg, data)).is_err() && !ready.load(Ordering::Acquire) {
                     break;
                 }
             }
             closed.store(true, Ordering::Release);
             routes.lock().unwrap().clear();
         });
-        let out = client.pipe.get_mut().unwrap();
-        word(out, 40000 + rand::random::<u32>() % 19990)
-            .map_err(|e| format!("P2P(A) could not initialize the worker pipe. {e}"))?;
+        let mut init_buf = Vec::with_capacity(4);
+        word(&mut init_buf, 40000 + rand::random::<u32>() % 19990).unwrap();
+        client
+            .send_cmd(init_buf)
+            .map_err(|_| "P2P(A) could not initialize the worker pipe.".to_string())?;
         client.wait_for(&rx, 0, 30, cancelled)?;
-        Ok((client, rx))
+        Ok((client, rx, connected))
     }
 
     // Stop at exactly the readiness boundary used by real sign-ins.
     #[cfg(windows)]
     pub fn check_startup() -> Result<(), String> {
         let (runtime, child) = launch()?;
-        let (_client, _rx) = Self::start(runtime, child, &AtomicBool::new(false))?;
+        let (_client, _rx, _connected) = Self::start(runtime, child, &AtomicBool::new(false))?;
         Ok(())
     }
 
@@ -474,25 +619,28 @@ impl Client {
         country: Country,
         cancelled: &AtomicBool,
     ) -> Result<Arc<Self>, String> {
-        let (mut client, rx) = Self::start(runtime, child, cancelled)?;
+        let (mut client, rx, connected) = Self::start(runtime, child, cancelled)?;
         if cancelled.load(Ordering::Acquire) {
             return Err("P2P(A) cancelled.".into());
         }
         let failed = "P2P(A) worker closed the command pipe.";
-        let out = client.pipe.get_mut().unwrap();
-        word(out, 1).map_err(|_| failed)?;
+        let mut login_buf = Vec::new();
+        word(&mut login_buf, 1).map_err(|_| failed)?;
         for s in [
             &creds.username,
             &creds.password,
             &country.abbr,
             &country.api_domain,
         ] {
-            field(out, s).map_err(|_| failed)?;
+            field(&mut login_buf, s).map_err(|_| failed)?;
         }
+        client.send_cmd(login_buf).map_err(|_| failed)?;
         if client.wait_for(&rx, 1, 40, cancelled)?.0 != 200 {
             return Err("Easy7 rejected the P2P(A) sign-in.".into());
         }
-        word(client.pipe.get_mut().unwrap(), 2).map_err(|_| failed)?;
+        client
+            .send_cmd(2u32.to_le_bytes().to_vec())
+            .map_err(|_| failed)?;
         let (_, bytes) = client.wait_for(&rx, 2, 65, cancelled)?;
         client.devices =
             parse(&serde_json::from_slice(&bytes).map_err(|_| "Invalid P2P(A) response.")?)?;
@@ -500,11 +648,16 @@ impl Client {
             if cancelled.load(Ordering::Acquire) {
                 return Err(failed.into());
             }
-            let out = client.pipe.get_mut().unwrap();
-            word(out, 6)
-                .and_then(|_| field(out, &recorder.id))
+            let mut host_buf = Vec::new();
+            word(&mut host_buf, 6)
+                .and_then(|_| field(&mut host_buf, &recorder.id))
                 .map_err(|_| failed)?;
+            client.send_cmd(host_buf).map_err(|_| failed)?;
         }
+        *client.last_packet.lock().unwrap() = Instant::now();
+        // Mark connected before dropping rx so any late SDK control callbacks
+        // (e.g. background re-login) are ignored instead of closing the worker.
+        connected.store(true, Ordering::Release);
         Ok(Arc::new(client))
     }
     pub fn recorder(&self, host: &str) -> Option<&Recorder> {
@@ -531,15 +684,6 @@ impl Client {
             .ok_or("Unknown A camera.")?;
         let (tx, rx) = mpsc::sync_channel(16);
         let slot = self.next.fetch_add(1, Ordering::Relaxed);
-        self.routes.lock().unwrap().insert(
-            slot,
-            Route {
-                host: host.into(),
-                cam: cam.id.clone(),
-                connection: None,
-                sink: tx,
-            },
-        );
         let feed = Feed {
             subscription: Subscription {
                 client: self.clone(),
@@ -547,18 +691,52 @@ impl Client {
             },
             rx,
         };
-        let mut out = self.pipe.lock().unwrap();
-        let p = &mut *out;
-        let result = (|| -> io::Result<()> {
-            word(p, 3)?;
-            word(p, slot)?;
-            field(p, host)?;
-            field(p, &cam.id)?;
-            word(p, cam.sdk.into())?;
-            word(p, quality.into())
-        })();
-        drop(out);
-        result.map_err(|_| "Easy7 stream request failed.")?;
+        let send_failed = {
+            let mut map = self.routes.lock().unwrap();
+            if self.closed.load(Ordering::Acquire) {
+                return Err("P2P(A) worker stopped.".into());
+            }
+            let mut evicted = Vec::new();
+            map.retain(|&old_slot, r| {
+                if r.host == host && r.cam == cam.id && r.quality == quality {
+                    evicted.push(old_slot);
+                    false
+                } else {
+                    true
+                }
+            });
+            let mut buf = Vec::new();
+            let encoded = (|| -> io::Result<()> {
+                for old_slot in evicted {
+                    word(&mut buf, 4)?;
+                    word(&mut buf, old_slot)?;
+                }
+                word(&mut buf, 3)?;
+                word(&mut buf, slot)?;
+                field(&mut buf, host)?;
+                field(&mut buf, &cam.id)?;
+                word(&mut buf, cam.sdk.into())?;
+                word(&mut buf, quality.into())
+            })();
+            if encoded.is_err() {
+                return Err("Easy7 stream request failed.".into());
+            }
+            map.insert(
+                slot,
+                Route {
+                    host: host.into(),
+                    cam: cam.id.clone(),
+                    quality,
+                    connection: None,
+                    sink: tx,
+                },
+            );
+            self.cmd_tx.try_send(buf).is_err()
+        };
+        if send_failed {
+            self.invalidate();
+            return Err("Easy7 stream request failed.".into());
+        }
         Ok(feed)
     }
 }
@@ -573,8 +751,14 @@ pub struct Subscription {
 impl Drop for Subscription {
     fn drop(&mut self) {
         self.client.routes.lock().unwrap().remove(&self.slot);
-        let mut out = self.client.pipe.lock().unwrap();
-        let _ = word(&mut *out, 4).and_then(|_| word(&mut *out, self.slot));
+        let mut buf = Vec::with_capacity(8);
+        let _ = word(&mut buf, 4).and_then(|_| word(&mut buf, self.slot));
+        if matches!(
+            self.client.cmd_tx.try_send(buf),
+            Err(mpsc::TrySendError::Full(_))
+        ) {
+            self.client.invalidate();
+        }
     }
 }
 
@@ -762,5 +946,141 @@ while num()==4:num()
         assert_eq!(main.rx.recv_timeout(timeout).unwrap(), b"a_p\x00");
         drop((b, main, client));
         assert!(!folder.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn late_control_packet_after_connect_keeps_worker_alive() {
+        let rt = runtime();
+        let child = Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import sys,json,struct
+r=sys.stdin.buffer
+w=sys.stdout.buffer
+def num():return struct.unpack('<I',r.read(4))[0]
+def field():return r.read(num()).decode()
+def packet(kind,arg=0,data=b''):
+    w.write(struct.pack('<III',kind,arg,len(data))+data)
+    w.flush()
+assert 40000<=num()<60000
+packet(0)
+assert num()==1 and [field() for i in range(4)]
+packet(1,200)
+assert num()==2
+packet(2,200,b'[{"iotId":"a"}]')
+assert num()==6 and field()=='a'
+# Wait for play() so connect() has definitely returned and dropped rx.
+assert num()==3
+slot,host,cam,channel,quality=num(),field(),field(),num(),num()
+packet(1,200)
+packet(3,slot,struct.pack('<I',42))
+meta=json.dumps(dict(__type__='data',hostId=host,channelId=cam,connectId=42)).encode()
+packet(4,len(meta),meta+b'frame')
+while num()==4:num()
+"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let login = Login {
+            username: "sample".into(),
+            password: "fake only".into(),
+            region: "TH".into(),
+        };
+        let client = Client::connect(
+            rt,
+            child,
+            &login,
+            login.country().unwrap(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let feed = client.play("a", 1, 1).unwrap();
+        assert_eq!(feed.rx.recv_timeout(Duration::from_secs(2)).unwrap(), b"frame");
+        assert!(!client.is_closed());
+        drop((feed, client));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn early_frames_replay_on_ack_and_overlap_evicts_old_route() {
+        let rt = runtime();
+        let child = Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import sys,json,struct
+r=sys.stdin.buffer
+w=sys.stdout.buffer
+def num():return struct.unpack('<I',r.read(4))[0]
+def field():return r.read(num()).decode()
+def packet(kind,arg=0,data=b''):
+    w.write(struct.pack('<III',kind,arg,len(data))+data)
+    w.flush()
+assert 40000<=num()<60000
+packet(0)
+assert num()==1 and [field() for i in range(4)]
+packet(1,200)
+assert num()==2
+packet(2,200,b'[{"iotId":"a"},{"iotId":"b"}]')
+assert num()==6 and field()=='a'
+assert num()==6 and field()=='b'
+assert num()==3
+slot1,host,cam,channel,quality=num(),field(),field(),num(),num()
+meta=json.dumps(dict(__type__='data',hostId=host,channelId=cam,connectId=77)).encode()
+# Send early IDR + P-frame BEFORE the kind-3 connection ack.
+packet(4,len(meta),meta+b'idr')
+packet(4,len(meta),meta+b'pframe')
+packet(3,slot1,struct.pack('<I',77))
+# Second play on same (host, cam, quality) must send stop(slot1) before play(slot2).
+assert num()==4 and num()==slot1
+assert num()==3
+slot2,host2,cam2,channel2,quality2=num(),field(),field(),num(),num()
+packet(3,slot2,struct.pack('<I',88))
+meta2=json.dumps(dict(__type__='data',hostId=host2,channelId=cam2,connectId=88)).encode()
+packet(4,len(meta2),meta2+b'fresh')
+while num()==4:num()
+"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let login = Login {
+            username: "sample".into(),
+            password: "fake only".into(),
+            region: "TH".into(),
+        };
+        let client = Client::connect(
+            rt,
+            child,
+            &login,
+            login.country().unwrap(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let timeout = Duration::from_secs(2);
+        let feed1 = client.play("a", 1, 1).unwrap();
+        assert_eq!(feed1.rx.recv_timeout(timeout).unwrap(), b"idr");
+        assert_eq!(feed1.rx.recv_timeout(timeout).unwrap(), b"pframe");
+        let feed2 = client.play("a", 1, 1).unwrap();
+        assert!(matches!(
+            feed1.rx.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(feed2.rx.recv_timeout(timeout).unwrap(), b"fresh");
+        assert!(!client.is_closed());
+        // A single offline camera retrying repeatedly must not kill a healthy worker.
+        for _ in 0..5 {
+            client.observe_stream_failure_within("a", 1, false, Duration::ZERO);
+            assert!(!client.is_closed());
+        }
+        // Account-wide stall across distinct cameras invalidates the worker.
+        client.observe_stream_failure_within("b", 1, false, Duration::ZERO);
+        assert!(client.is_closed());
+        drop((feed1, feed2, client));
     }
 }

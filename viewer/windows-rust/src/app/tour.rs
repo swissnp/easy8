@@ -236,10 +236,15 @@ impl ChannelOneApp {
         let updates = (0..self.layout.count())
             .map(|i| (i, items.get(i).cloned()))
             .collect();
-        self.replace_slots(updates, ctx);
+        self.replace_slots(updates, true, ctx);
     }
 
-    fn replace_slots(&mut self, updates: Vec<(usize, Option<Camera>)>, ctx: &egui::Context) {
+    fn replace_slots(
+        &mut self,
+        updates: Vec<(usize, Option<Camera>)>,
+        reset_tick: bool,
+        ctx: &egui::Context,
+    ) {
         let now = Instant::now();
         // Move a recent frame and GPU texture with an overlapping camera.
         let mut carry = HashMap::new();
@@ -248,12 +253,14 @@ impl ChannelOneApp {
             .filter_map(|(_, pair)| pair.clone())
             .collect();
         for (idx, _) in &updates {
-            if self.tiles[*idx]
+            if let Some(departing) = self.tiles[*idx]
                 .assignment
                 .as_ref()
-                .is_some_and(|a| !incoming.contains(&(a.source_id.clone(), a.channel)))
+                .filter(|a| !incoming.contains(&(a.source_id.clone(), a.channel)))
+                .map(|a| a.source_id.clone())
             {
                 self.park_camera(*idx);
+                self.guard_switch(&departing);
                 continue;
             }
             let t = &mut self.tiles[*idx];
@@ -311,7 +318,9 @@ impl ChannelOneApp {
                 self.ensure_source_connected(&sid, ctx);
             }
         }
-        self.tour_last_tick = now;
+        if reset_tick {
+            self.tour_last_tick = now;
+        }
     }
 
     pub(super) fn stop_tour(&mut self) {
@@ -332,7 +341,9 @@ impl ChannelOneApp {
         let now = Instant::now();
         // Allow for queued A cameras before marking them as inactive.
         let mut startup_delay = HashMap::new();
+        let mut p2pa_sources = HashSet::new();
         for src in self.sources.iter().filter(|s| s.kind == SourceKind::P2pa) {
+            p2pa_sources.insert(src.source_id.clone());
             let Some(recorder) = src
                 .a_client
                 .as_ref()
@@ -356,11 +367,14 @@ impl ChannelOneApp {
             };
             let key = (a.source_id.clone(), a.channel);
             let ready = self.source_transport.contains_key(&a.source_id);
-            let grace = std::time::Duration::from_secs(if ready { 5 } else { 25 })
+            let is_p2pa = p2pa_sources.contains(&a.source_id);
+            let ready_grace = if is_p2pa { 10 } else { 5 };
+            let freeze_grace = if ready { ready_grace } else { 25 };
+            let grace = std::time::Duration::from_secs(freeze_grace)
                 + startup_delay.get(&key).copied().unwrap_or_default();
             let stalled = t.last_frame_at.map_or_else(
                 || t.started.elapsed() >= grace,
-                |ts| ts.elapsed().as_secs() >= 5,
+                |ts| ts.elapsed().as_secs() >= freeze_grace,
             );
             if stalled {
                 if t.auto && a.stream == 0 && ready {
@@ -433,10 +447,44 @@ impl ChannelOneApp {
             }
         }
         if !updates.is_empty() {
-            self.replace_slots(updates, ctx);
+            self.replace_slots(updates, false, ctx);
             return true;
         }
         waiting || list.is_empty()
+    }
+
+    fn prefetch_next_page(&mut self, ctx: &egui::Context) {
+        let mut ids = HashSet::new();
+        for (idx, (id, ch)) in self.next_tour_items().into_iter().enumerate() {
+            let saved = self.standby.remove(&(id.clone(), ch));
+            if saved.is_none()
+                && self
+                    .desired_channels_for_source(&id)
+                    .iter()
+                    .any(|(c, _)| *c == ch)
+            {
+                continue;
+            }
+            let stream = if self.settings.auto_quality {
+                self.preferred_stream(idx, &id, ch)
+            } else {
+                self.settings.default_stream
+            };
+            ids.insert(id.clone());
+            // Keep the decoder through the page change even if standby would expire first.
+            let preview = saved.filter(|s| s.stream == stream).map(|s| s.preview);
+            self.warm.insert((id, ch), (stream, preview));
+        }
+        if !ids.is_empty() {
+            // Release any superseded standby streams on sibling recorders first so
+            // prefetches do not momentarily stack on top of expiring standby.
+            self.sync_active_session_channels();
+            for sid in ids {
+                if !self.desired_channels_for_source(&sid).is_empty() {
+                    self.ensure_source_connected(&sid, ctx);
+                }
+            }
+        }
     }
 
     pub(super) fn tour_tick(&mut self, ctx: &egui::Context) {
@@ -444,14 +492,25 @@ impl ChannelOneApp {
             self.tour_last_tick = Instant::now();
             return;
         }
-        if self.settings.skip_inactive && self.skip_stalled(ctx) {
-            return;
-        }
+        let elapsed = self.tour_last_tick.elapsed().as_secs_f32();
+        let dwell = self.settings.rotate_interval.clamp(2, 600) as f32;
+        let stalled_waiting = self.settings.skip_inactive && self.skip_stalled(ctx);
         let size = self.layout.count();
         let list = self.tour_playlist();
+        if stalled_waiting && elapsed < dwell {
+            if list.len() > size
+                && self.settings.prefetch
+                && self.warm.is_empty()
+                && dwell - elapsed <= 3f32.min(dwell / 2.)
+            {
+                self.prefetch_next_page(ctx);
+            }
+            return;
+        }
         if self.settings.always_fill
             && !list.is_empty()
             && self.tiles.iter().take(size).any(|t| t.assignment.is_none())
+            && (elapsed < dwell || list.len() <= size)
         {
             self.apply_tour_page(self.tour_page, ctx);
             return;
@@ -472,8 +531,6 @@ impl ChannelOneApp {
             }
             return;
         }
-        let elapsed = self.tour_last_tick.elapsed().as_secs_f32();
-        let dwell = self.settings.rotate_interval.clamp(2, 600) as f32;
         if elapsed >= dwell {
             self.tour_page = (self.tour_page + 1) % self.tour_total_pages();
             self.set_page(self.next_tour_items(), ctx);
@@ -481,30 +538,7 @@ impl ChannelOneApp {
             && self.warm.is_empty()
             && dwell - elapsed <= 3f32.min(dwell / 2.)
         {
-            let mut ids = HashSet::new();
-            for (idx, (id, ch)) in self.next_tour_items().into_iter().enumerate() {
-                let saved = self.standby.remove(&(id.clone(), ch));
-                if saved.is_none()
-                    && self
-                        .desired_channels_for_source(&id)
-                        .iter()
-                        .any(|(c, _)| *c == ch)
-                {
-                    continue;
-                }
-                let stream = if self.settings.auto_quality {
-                    self.preferred_stream(idx, &id, ch)
-                } else {
-                    self.settings.default_stream
-                };
-                ids.insert(id.clone());
-                // Keep the decoder through the page change even if standby would expire first.
-                let preview = saved.filter(|s| s.stream == stream).map(|s| s.preview);
-                self.warm.insert((id, ch), (stream, preview));
-            }
-            for sid in ids {
-                self.ensure_source_connected(&sid, ctx);
-            }
+            self.prefetch_next_page(ctx);
         }
     }
 }

@@ -428,14 +428,29 @@ fn run_rtsp_attempt(
 const A_WARMUP_LIMIT: Duration = Duration::from_secs(3);
 const A_LEAD_SLOW: Duration = Duration::from_secs(2);
 const A_START_TIMEOUT: Duration = Duration::from_secs(7);
+const A_RETRY_START_TIMEOUT: Duration = Duration::from_secs(12);
 const A_IDLE_TIMEOUT: Duration = Duration::from_secs(25);
-const A_DECODE_TIMEOUT: Duration = Duration::from_secs(30);
+const A_DECODE_TIMEOUT: Duration = Duration::from_secs(12);
+const A_MANUAL_DECODE_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn decode_overdue(first: &OnceLock<Instant>, decoded: &AtomicBool, now: Instant) -> bool {
-    !decoded.load(Ordering::Acquire)
-        && first
+fn decode_overdue(
+    first: &OnceLock<Instant>,
+    last_decoded: &Mutex<Option<Instant>>,
+    now: Instant,
+    auto_reconnect: bool,
+) -> bool {
+    if let Some(decoded_at) = *last_decoded.lock().unwrap() {
+        auto_reconnect && now.saturating_duration_since(decoded_at) >= A_DECODE_TIMEOUT
+    } else {
+        let limit = if auto_reconnect {
+            A_DECODE_TIMEOUT
+        } else {
+            A_MANUAL_DECODE_TIMEOUT
+        };
+        first
             .get()
-            .is_some_and(|start| now.saturating_duration_since(*start) >= A_DECODE_TIMEOUT)
+            .is_some_and(|start| now.saturating_duration_since(*start) >= limit)
+    }
 }
 
 fn can_open_a(
@@ -455,7 +470,8 @@ struct AStream {
     opened: Instant,
     slow_after: Duration,
     first_packet: Arc<OnceLock<Instant>>,
-    decoded: Arc<AtomicBool>,
+    last_packet_at: Arc<Mutex<Option<Instant>>>,
+    last_decoded: Arc<Mutex<Option<Instant>>>,
     cancelled: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
@@ -487,7 +503,6 @@ fn run_a_attempt(
     let receiving = Arc::new(AtomicBool::new(false));
     let mut targets = desired.lock().unwrap().clone();
     let mut batch = targets.clone();
-    let switch_until = client.switch_until();
     let active = Arc::new(AtomicBool::new(false));
     send_status(
         events_tx,
@@ -496,6 +511,9 @@ fn run_a_attempt(
         repaint,
     );
     while !stop.load(Ordering::Relaxed) {
+        if client.is_closed() {
+            return Err("P2P(A) worker stopped.".into());
+        }
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 SessionCommand::Stop => return Ok(()),
@@ -563,20 +581,35 @@ fn run_a_attempt(
         }
         for &key @ (ch, quality) in &targets {
             if let Some(stream) = feeds.get(&key) {
-                let overdue = decode_overdue(&stream.first_packet, &stream.decoded, Instant::now());
+                let now = Instant::now();
+                let overdue = decode_overdue(
+                    &stream.first_packet,
+                    &stream.last_decoded,
+                    now,
+                    auto_reconnect,
+                );
                 if !stream.worker.is_finished() && !overdue {
                     continue;
                 }
+                let had_recent_packet = stream
+                    .last_packet_at
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|at| now.saturating_duration_since(at) < A_DECODE_TIMEOUT);
                 if overdue {
-                    send_status(
-                        events_tx,
-                        &spec.source_id,
-                        format!("P2P(A) · Channel {ch} received packets but no video."),
-                        repaint,
-                    );
+                    let msg = if had_recent_packet {
+                        format!("P2P(A) · Channel {ch} received packets but no video.")
+                    } else {
+                        format!("P2P(A) · Channel {ch} stalled.")
+                    };
+                    send_status(events_tx, &spec.source_id, msg, repaint);
                 }
                 // A rejected channel is local to this slot. Preserve other live feeds.
                 feeds.remove(&key);
+                client.observe_stream_failure(&spec.device_sn, ch, had_recent_packet);
+                if client.is_closed() {
+                    return Err("P2P(A) worker stopped.".into());
+                }
                 if !auto_reconnect && targets.len() == 1 {
                     return Err(format!("P2P(A) channel {ch} closed."));
                 }
@@ -588,7 +621,9 @@ fn run_a_attempt(
                 retry.insert(key, auto_reconnect.then(|| Instant::now() + delay));
             }
             let warming_up = feeds.len() == 1 && !receiving.load(Ordering::Acquire);
-            if switch_until.is_some_and(|until| Instant::now() < until)
+            if client
+                .switch_until()
+                .is_some_and(|until| Instant::now() < until)
                 || !can_open_a(Instant::now(), last_open, warming_up, interval)
                 || stop.load(Ordering::Acquire)
                 || retry
@@ -604,10 +639,12 @@ fn run_a_attempt(
             last_open = Some(Instant::now());
             let first_packet = Arc::new(OnceLock::new());
             let first = first_packet.clone();
-            let decoded = Arc::new(AtomicBool::new(false));
-            let has_video = decoded.clone();
+            let last_packet_at = Arc::new(Mutex::new(None));
+            let packet_at = last_packet_at.clone();
+            let last_decoded = Arc::new(Mutex::new(None));
+            let decoded_at = last_decoded.clone();
             let receiving = receiving.clone();
-            let fast_retry = auto_reconnect && !retried.contains(&key);
+            let first_try = !retried.contains(&key);
             let sid = spec.source_id.clone();
             let tx = events_tx.clone();
             let rp = repaint.clone();
@@ -624,7 +661,7 @@ fn run_a_attempt(
                     if frame_done.load(Ordering::Acquire) {
                         return;
                     }
-                    has_video.store(true, Ordering::Release);
+                    *decoded_at.lock().unwrap() = Some(Instant::now());
                     if !active.swap(true, Ordering::AcqRel) {
                         let _ = frame_tx.send(SessionEvent::Transport {
                             source_id: frame_sid.clone(),
@@ -636,10 +673,12 @@ fn run_a_attempt(
                     frame_rp();
                 }));
                 let mut codec = crate::decoder::CODEC_H264;
-                let mut timeout = if fast_retry {
+                let mut timeout = if !auto_reconnect {
+                    A_IDLE_TIMEOUT
+                } else if first_try {
                     A_START_TIMEOUT
                 } else {
-                    A_IDLE_TIMEOUT
+                    A_RETRY_START_TIMEOUT
                 };
                 loop {
                     let packet = rx.recv_timeout(timeout);
@@ -648,10 +687,12 @@ fn run_a_attempt(
                     }
                     let result = match packet {
                         Ok(data) => {
+                            let now = Instant::now();
                             first.get_or_init(|| {
                                 receiving.store(true, Ordering::Release);
-                                Instant::now()
+                                now
                             });
+                            *packet_at.lock().unwrap() = Some(now);
                             timeout = A_IDLE_TIMEOUT;
                             codec = crate::sdk_p2p::detect_codec_from_annexb(&data, codec);
                             decoder.push_packet(codec, &data)
@@ -675,7 +716,8 @@ fn run_a_attempt(
                         A_WARMUP_LIMIT
                     },
                     first_packet,
-                    decoded,
+                    last_packet_at,
+                    last_decoded,
                     cancelled,
                     worker,
                 },
@@ -1261,15 +1303,54 @@ mod tests {
     fn continuous_undecodable_packets_cannot_postpone_first_frame_deadline() {
         let first = OnceLock::new();
         let start = Instant::now();
-        let decoded = AtomicBool::new(false);
-        assert!(!decode_overdue(&first, &decoded, start + A_DECODE_TIMEOUT));
-        for second in 0..=31 {
+        let last_decoded = Mutex::new(None);
+        assert!(!decode_overdue(
+            &first,
+            &last_decoded,
+            start + A_DECODE_TIMEOUT,
+            true
+        ));
+        let limit = A_DECODE_TIMEOUT.as_secs();
+        for second in 0..=(limit + 1) {
             let now = start + Duration::from_secs(second);
             first.get_or_init(|| now);
-            assert_eq!(decode_overdue(&first, &decoded, now), second >= 30);
+            assert_eq!(
+                decode_overdue(&first, &last_decoded, now, true),
+                second >= limit
+            );
         }
-        decoded.store(true, Ordering::Release);
-        assert!(!decode_overdue(&first, &decoded, start + A_DECODE_TIMEOUT));
+        assert!(!decode_overdue(
+            &first,
+            &last_decoded,
+            start + Duration::from_secs(A_MANUAL_DECODE_TIMEOUT.as_secs() - 1),
+            false
+        ));
+        assert!(decode_overdue(
+            &first,
+            &last_decoded,
+            start + A_MANUAL_DECODE_TIMEOUT,
+            false
+        ));
+        let decoded_at = start + Duration::from_secs(limit);
+        *last_decoded.lock().unwrap() = Some(decoded_at);
+        assert!(!decode_overdue(
+            &first,
+            &last_decoded,
+            decoded_at + Duration::from_secs(limit - 1),
+            true
+        ));
+        assert!(decode_overdue(
+            &first,
+            &last_decoded,
+            decoded_at + A_DECODE_TIMEOUT,
+            true
+        ));
+        assert!(!decode_overdue(
+            &first,
+            &last_decoded,
+            decoded_at + A_MANUAL_DECODE_TIMEOUT,
+            false
+        ));
     }
 
     #[test]

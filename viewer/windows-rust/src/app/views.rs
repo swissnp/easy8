@@ -440,4 +440,19 @@ mod tests {
         assert_eq!(app.tiles[2].assignment.as_ref().unwrap().stream, 1);
         std::fs::remove_file(app.settings_path).unwrap();
     }
+
+    #[test]
+    fn prefetch_runs_even_when_one_tile_is_still_waiting() {
+        let ctx = egui::Context::default();
+        let mut app = setup(&ctx);
+        app.tour_active = true;
+        app.settings.skip_inactive = true;
+        app.settings.prefetch = true;
+        app.tiles[0].last_frame_at = None;
+        app.tiles[0].started = Instant::now();
+        app.tour_last_tick = Instant::now() - Duration::from_secs(8);
+        app.tour_tick(&ctx);
+        assert_eq!(app.warm.len(), 2);
+        std::fs::remove_file(app.settings_path).unwrap();
+    }
 }

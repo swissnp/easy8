@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <windows.h>
 
 // Toolhelp relies on Windows API types.
@@ -156,6 +157,59 @@ static_assert(sizeof(Str) == 32 && sizeof(Params) == 16 &&
               offsetof(Node<Str>, value) == 64);
 static auto borrow = [](const string &s) { return Str(s); };
 static HMODULE plugin;
+// Easy7 8.18.1 P2PSDK_A.dll internal CLS_P2PAUser state (see easy7.sha256):
+//   +0xbb7c8: CLS_P2PAUser * global instance
+//   +0x6add0: CLS_P2PAUser::BindHostBasic(this, const Str &hostId, const Shared &host)
+//   +0x7ef00: CLS_P2PAUser::SaveConnectInfo(this, int64_t connectId)
+static char *sdk_user = nullptr;
+static mutex conn_lock;
+static map<int64_t, ULONGLONG> active_conns;
+static atomic<bool> shutting_down(false);
+static bool parse_connect_id(const char *data, size_t len, int64_t &out) {
+  string_view s(data, len);
+  size_t pos = s.find("\"connectId\"");
+  if (pos == string_view::npos)
+    return false;
+  pos += 11;
+  while (pos < len && (s[pos] == ' ' || s[pos] == '\t'))
+    ++pos;
+  if (pos >= len || s[pos] != ':')
+    return false;
+  ++pos;
+  while (pos < len && (s[pos] == ' ' || s[pos] == '\t'))
+    ++pos;
+  if (pos >= len || s[pos] < '0' || s[pos] > '9')
+    return false;
+  int64_t v = 0;
+  while (pos < len && s[pos] >= '0' && s[pos] <= '9') {
+    if (v > (INT64_MAX - 9) / 10)
+      return false;
+    v = v * 10 + (s[pos] - '0');
+    ++pos;
+  }
+  if (pos < len && s[pos] != ',' && s[pos] != '}' && s[pos] != ' ' &&
+      s[pos] != '\t' && s[pos] != '\r' && s[pos] != '\n')
+    return false;
+  out = v;
+  return true;
+}
+// Keep P2PSDK_A's ThreadCheckStream watchdog alive for active streams.
+// Because SetStreamCallback replaces CLS_P2PAUser::FunStreamCallback, we must
+// periodically refresh SaveConnectInfo ourselves while frames arrive; otherwise
+// ThreadCheckStream tears down live streams every ~9-15s.
+static void touch_connection(const Str &meta) {
+  int64_t id = -1;
+  if (!sdk_user || !parse_connect_id(meta.data(), meta.len, id))
+    return;
+  auto now = GetTickCount64();
+  lock_guard<mutex> lock(conn_lock);
+  auto it = active_conns.find(id);
+  if (it == active_conns.end() || now - it->second < 2000)
+    return;
+  it->second = now;
+  reinterpret_cast<void (*)(void *, int64_t)>((char *)plugin + 0x7ef00)(
+      sdk_user, id);
+}
 static void task(int op, const string &id, const Fields &f = {}) {
   vector<Str> strings;
   strings.reserve(f.size());
@@ -192,8 +246,12 @@ struct Stream {
       return 0;
     u32 size;
     memcpy(&size, data + 20, 4);
-    if (size && size <= n - 32)
+    if (size && size <= n - 32) {
+      // Refresh the SDK watchdog before synchronous stdout delivery so pipe
+      // backpressure cannot cause ThreadCheckStream expiry.
+      touch_connection(meta);
       reply(4, u32(meta.len), meta.data(), u32(meta.len), data + 32, size);
+    }
     return 0;
   }
   virtual const void *type() { die(); }
@@ -205,7 +263,7 @@ template <class F> struct Callback {
   char space[56 - sizeof(F)]{};
   F *target = &fn;
 };
-static atomic<bool> ready(false), logged(false);
+static atomic<bool> ready(false), logged(false), login_replied(false);
 template <>
 void Target<Control>::call(const Str &id, const int &code, const Str &body,
                            const Params &fields) {
@@ -214,7 +272,13 @@ void Target<Control>::call(const Str &id, const int &code, const Str &body,
     ready = true;
   if (name == "login") {
     logged = code == 200;
-    reply(1, code);
+    if (!login_replied.exchange(true)) {
+      reply(1, code);
+    } else if (code != 200 && !shutting_down.load()) {
+      // Background re-login failed; exit so the viewer replaces this worker.
+      TerminateJobObject(job, 4);
+      ExitProcess(4);
+    }
   }
   if (name == "list") {
     auto p = fields.find("devlist");
@@ -241,16 +305,27 @@ struct Host {
   void **table;
   Shared self;
 };
+struct FeedEntry {
+  void *ch;
+  int id;
+  string host;
+  string cid;
+  u32 quality;
+};
 static map<string, Host *> hosts;
 static map<string, Shared> channels;
-static map<u32, pair<void *, int>> feeds;
+static map<u32, FeedEntry> feeds;
 static void stop(u32 slot) {
   auto it = feeds.find(slot);
   if (it == feeds.end())
     return;
-  auto [ch, id] = it->second;
+  auto feed = std::move(it->second);
   feeds.erase(it);
-  method<void (*)(void *, int)>(ch, 14)(ch, id);
+  {
+    lock_guard<mutex> lock(conn_lock);
+    active_conns.erase(feed.id);
+  }
+  method<void (*)(void *, int)>(feed.ch, 14)(feed.ch, feed.id);
 }
 // Registration only. Camera playback requires an explicit play command.
 static Host *prepareHost(const string &host) {
@@ -267,6 +342,10 @@ static Host *prepareHost(const string &host) {
     Fields init{{"iotId", host}, {"hostId", host}};
     method<void (*)(Host *, const Params &)>(h, 1)(
         h, Args<Str>(init, borrow).view);
+    if (sdk_user) {
+      reinterpret_cast<void (*)(void *, const Str &, const Shared &)>(
+          (char *)plugin + 0x6add0)(sdk_user, Str(host), h->self);
+    }
     method<void (*)(Host *)>(h, 4)(h);
   }
   return h;
@@ -278,6 +357,20 @@ static void play(u32 slot) {
       !slot)
     die();
   stop(slot);
+  // Stop any overlapping subscription on the same (host, channel, quality)
+  // before calling StartPlay so P2PSDK_A does not reuse an existing stream
+  // under a mismatched connectId, and notify the viewer that old was evicted.
+  for (auto it = feeds.begin(); it != feeds.end();) {
+    if (it->second.host == host && it->second.cid == cid &&
+        it->second.quality == quality) {
+      auto old = it->first;
+      ++it;
+      stop(old);
+      reply(3, old);
+    } else {
+      ++it;
+    }
+  }
   auto h = prepareHost(host);
   if (!h) {
     reply(3, slot);
@@ -295,17 +388,27 @@ static void play(u32 slot) {
     }
   }
   auto ch = ref.object;
-  int64_t id = -1;
+  int32_t id = -1;
   if (ch) {
-    Fields args{{"ChannelId", cid}, {"Type", to_string(quality)}};
-    id = method<int64_t (*)(void *, void *, const Params &)>(ch, 13)(
+    // IsVIPPanel=true matches Easy7 VIP panels and bypasses P2PSDK_A's
+    // daily linkCount > linkCountMax (default 20) auto-stop limit.
+    Fields args{
+        {"ChannelId", cid},
+        {"Type", to_string(quality)},
+        {"IsVIPPanel", "true"},
+    };
+    id = method<int32_t (*)(void *, void *, const Params &)>(ch, 13)(
         ch, nullptr, Args<Str>(args, borrow).view);
   }
-  if (id < 0 || id > INT_MAX) {
+  if (id < 0) {
     reply(3, slot);
     return;
   }
-  feeds[slot] = {ch, int(id)};
+  {
+    lock_guard<mutex> lock(conn_lock);
+    active_conns[id] = GetTickCount64();
+  }
+  feeds[slot] = {ch, id, std::move(host), std::move(cid), quality};
   u32 connection = u32(id);
   reply(3, slot, (char *)&connection, 4);
 }
@@ -340,17 +443,17 @@ static void isolate() {
                                 LOAD_LIBRARY_SEARCH_SYSTEM32))
     winfail();
 }
-static bool verified() {
+static HANDLE verified() {
   wchar_t dir[MAX_PATH];
   auto len = GetCurrentDirectoryW(MAX_PATH, dir);
   if (!len || len >= MAX_PATH)
-    return false;
+    return nullptr;
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snap == INVALID_HANDLE_VALUE)
-    return false;
+    return nullptr;
   PROCESSENTRY32W p{};
   p.dwSize = sizeof p;
-  bool good = false;
+  DWORD pid = 0;
   for (bool more = Process32FirstW(snap, &p); more;
        more = Process32NextW(snap, &p)) {
     if (p.th32ParentProcessID != GetCurrentProcessId() ||
@@ -374,10 +477,23 @@ static bool verified() {
       }
     }
     CloseHandle(modules);
-    good = matched == 3;
+    if (matched == 3)
+      pid = p.th32ProcessID;
   }
   CloseHandle(snap);
-  return good;
+  return pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;
+}
+static DWORD WINAPI watch_media_child(LPVOID param) {
+  HANDLE child = static_cast<HANDLE>(param);
+  WaitForSingleObject(child, INFINITE);
+  CloseHandle(child);
+  if (!shutting_down.load()) {
+    // Exit immediately if the verified media child crashes or aborts so the
+    // viewer replaces this worker and never uses an unverified respawn.
+    TerminateJobObject(job, 3);
+    ExitProcess(3);
+  }
+  return 0;
 }
 int main() {
   isolate();
@@ -434,19 +550,27 @@ int main() {
   reply(5, 8);
   // The control callback can arrive before Windows finishes loading media.
   // Retry the same direct-only module checks, never accept an unverified child.
-  bool checked = false;
-  for (int i = 0; i < 40 && !checked; ++i) {
-    checked = verified();
-    if (!checked)
+  HANDLE media_child = nullptr;
+  for (int i = 0; i < 40 && !media_child; ++i) {
+    media_child = verified();
+    if (!media_child)
       Sleep(50);
   }
-  if (!checked)
+  if (!media_child)
     die();
+  HANDLE watcher =
+      CreateThread(nullptr, 0, watch_media_child, media_child, 0, nullptr);
+  if (!watcher) {
+    CloseHandle(media_child);
+    winfail();
+  }
+  CloseHandle(watcher);
   reply(5, 9);
   // 8.18.1 stores its RPC server name immediately after the user vtable.
   auto user = *reinterpret_cast<char **>((char *)plugin + 0xbb7c8);
   if (!user)
     die();
+  sdk_user = user;
   auto &server = *reinterpret_cast<Str *>(user + 8);
   if (server.len == 0 || server.len > 256)
     die();
@@ -479,6 +603,7 @@ int main() {
       prepareHost(field());
       break;
     case 5:
+      shutting_down = true;
       while (!feeds.empty())
         stop(feeds.begin()->first);
       if (logged) {

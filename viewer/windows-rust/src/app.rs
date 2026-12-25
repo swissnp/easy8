@@ -562,10 +562,89 @@ impl ChannelOneApp {
             }
         }
         out[foreground..].sort_unstable();
+        let warm_end = out.len();
+        let warm_count = warm_end - foreground;
         for ((sid, ch), saved) in &self.standby {
             if sid == source_id && !out.iter().any(|(c, _)| c == ch) {
                 out.push((*ch, saved.stream));
             }
+        }
+        out[warm_end..].sort_unstable();
+        let standby_count = out.len() - warm_end;
+        // Keep foreground intact while capping background prefetch/standby load
+        // across all recorders sharing the same P2P(A) worker (32 streams total,
+        // enough for a 16-cam grid plus a full 16-cam next-page prefetch). Warm
+        // prefetches take global priority over standby across sibling recorders.
+        if let Some(client) = self
+            .sources
+            .iter()
+            .find(|s| s.source_id == source_id && s.kind == SourceKind::P2pa)
+            .and_then(|s| s.a_client.as_ref())
+        {
+            let siblings: HashSet<&str> = self
+                .sources
+                .iter()
+                .filter(|s| {
+                    s.kind == SourceKind::P2pa
+                        && s.a_client
+                            .as_ref()
+                            .is_some_and(|c| Arc::ptr_eq(c, client))
+                })
+                .map(|s| s.source_id.as_str())
+                .collect();
+            let mut client_fg: HashSet<(&str, u16)> = HashSet::new();
+            for tile in self.tiles.iter().take(visible_count) {
+                if let Some(a) = &tile.assignment {
+                    if siblings.contains(a.source_id.as_str()) {
+                        client_fg.insert((a.source_id.as_str(), a.channel));
+                    }
+                }
+            }
+            let mut prior_warm = 0usize;
+            let mut total_warm = 0usize;
+            let mut prior_standby = 0usize;
+            let mut seen_self = false;
+            for src in &self.sources {
+                if !siblings.contains(src.source_id.as_str()) {
+                    continue;
+                }
+                if src.source_id == source_id {
+                    seen_self = true;
+                }
+                let mut src_warm = HashSet::new();
+                for ((sid, ch), _) in &self.warm {
+                    if sid == &src.source_id && !client_fg.contains(&(sid.as_str(), *ch)) {
+                        src_warm.insert(*ch);
+                    }
+                }
+                total_warm += src_warm.len();
+                if !seen_self {
+                    prior_warm += src_warm.len();
+                    let mut src_standby = HashSet::new();
+                    for ((sid, ch), _) in &self.standby {
+                        if sid == &src.source_id
+                            && !client_fg.contains(&(sid.as_str(), *ch))
+                            && !src_warm.contains(ch)
+                        {
+                            src_standby.insert(*ch);
+                        }
+                    }
+                    prior_standby += src_standby.len();
+                }
+            }
+            let (warm_allowed, standby_allowed) = p2pa_background_allowance(
+                client_fg.len(),
+                warm_count,
+                standby_count,
+                prior_warm,
+                total_warm,
+                prior_standby,
+            );
+            let mut filtered = Vec::with_capacity(foreground + warm_allowed + standby_allowed);
+            filtered.extend_from_slice(&out[..foreground]);
+            filtered.extend_from_slice(&out[foreground..foreground + warm_allowed]);
+            filtered.extend_from_slice(&out[warm_end..warm_end + standby_allowed]);
+            out = filtered;
         }
         out
     }
@@ -828,6 +907,9 @@ impl ChannelOneApp {
         }
         self.a_recover_after
             .insert(key.clone(), now + Duration::from_secs(60));
+        let prefix = format!("el-{key}-a-");
+        self.source_transport
+            .retain(|sid, _| !sid.starts_with(&prefix));
         self.sync_a(key, None, false, ctx);
     }
 
@@ -937,6 +1019,20 @@ impl ChannelOneApp {
                 .cloned()
                 .collect();
             self.remove_a(&key);
+            self.skipped.retain(|(sid, _), _| !sid.starts_with(&prefix));
+            self.main_failed
+                .retain(|(sid, _), _| !sid.starts_with(&prefix));
+            let now = Instant::now();
+            for tile in &mut self.tiles {
+                if tile
+                    .assignment
+                    .as_ref()
+                    .is_some_and(|a| a.source_id.starts_with(&prefix))
+                {
+                    tile.started = now;
+                    tile.last_frame_at = None;
+                }
+            }
             for dev in &client.devices {
                 let source_id = format!("el-{key}-a-{}", id_key(&dev.id));
                 dev.restore(
@@ -972,6 +1068,16 @@ impl ChannelOneApp {
                 if !self.desired_channels_for_source(&sid).is_empty() {
                     self.ensure_source_connected(&sid, ctx);
                 }
+            }
+            if self.tour_active
+                && self
+                    .tiles
+                    .iter()
+                    .take(self.layout.count())
+                    .any(|t| t.assignment.is_none())
+                && !self.tour_playlist().is_empty()
+            {
+                self.apply_tour_page(self.tour_page, ctx);
             }
         }
     }
@@ -2366,9 +2472,41 @@ fn configure_dark_theme(ctx: &egui::Context) {
     });
 }
 
+const P2PA_WORKER_BG_LIMIT: usize = 32;
+
+fn p2pa_background_allowance(
+    client_fg: usize,
+    warm_count: usize,
+    standby_count: usize,
+    prior_warm: usize,
+    total_warm: usize,
+    prior_standby: usize,
+) -> (usize, usize) {
+    let total_budget = P2PA_WORKER_BG_LIMIT.saturating_sub(client_fg);
+    let warm_allowed = total_budget.saturating_sub(prior_warm).min(warm_count);
+    let standby_budget = total_budget.saturating_sub(total_warm);
+    let standby_allowed = standby_budget
+        .saturating_sub(prior_standby)
+        .min(standby_count);
+    (warm_allowed, standby_allowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p2pa_background_prioritizes_warm_prefetch_over_standby_up_to_32() {
+        // 16-cam grid: recorder A has 16 standby, recorder B has 16 warm prefetches.
+        // Recorder B must get all 16 prefetches while recorder A drops standby.
+        assert_eq!(p2pa_background_allowance(16, 0, 16, 0, 16, 0), (0, 0));
+        assert_eq!(p2pa_background_allowance(16, 16, 0, 0, 16, 16), (16, 0));
+        // 9-cam grid: 9 fg + 9 warm + 14 standby = 32 total.
+        assert_eq!(p2pa_background_allowance(9, 4, 10, 0, 9, 0), (4, 10));
+        assert_eq!(p2pa_background_allowance(9, 5, 10, 4, 9, 10), (5, 4));
+        // >32-cam grid: foreground stays intact, background is 0.
+        assert_eq!(p2pa_background_allowance(36, 16, 16, 0, 16, 0), (0, 0));
+    }
 
     #[test]
     fn tile_rect_geometry_fits_wall_bounds_for_all_presets_and_custom() {
