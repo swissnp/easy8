@@ -146,6 +146,44 @@ impl ChannelOneApp {
         if !self.settings.auto_reconnect {
             return;
         }
+        let now = Instant::now();
+        let p2pa_ids: HashSet<String> = self
+            .sources
+            .iter()
+            .filter(|s| s.kind == SourceKind::P2pa)
+            .map(|s| s.source_id.clone())
+            .collect();
+        if !(self.tour_active && self.settings.skip_inactive) {
+            let mut main_fallback = false;
+            for tile in self.tiles.iter_mut().take(self.layout.count()) {
+                let Some(a) = tile.assignment.as_mut() else {
+                    continue;
+                };
+                if !tile.auto
+                    || a.stream != 0
+                    || !p2pa_ids.contains(&a.source_id)
+                    || !self.sessions.contains_key(&a.source_id)
+                {
+                    continue;
+                }
+                let timed_out = tile.last_frame_at.map_or_else(
+                    || tile.started.elapsed().as_secs() >= 18,
+                    |at| at.elapsed().as_secs() >= FREEZE_SECONDS,
+                );
+                if timed_out {
+                    self.main_failed
+                        .insert((a.source_id.clone(), a.channel), now);
+                    a.stream = 1;
+                    tile.started = now;
+                    tile.last_frame_at = None;
+                    main_fallback = true;
+                }
+            }
+            if main_fallback {
+                self.warm.clear();
+                self.sync_active_session_channels();
+            }
+        }
         // A static scene still produces decoded frames. Duplicates share one request.
         let mut groups: HashMap<Camera, Vec<usize>> = HashMap::new();
         for (idx, tile) in self.tiles.iter().take(self.layout.count()).enumerate() {
@@ -161,21 +199,17 @@ impl ChannelOneApp {
             }
         }
         for ((id, ch), indices) in groups {
-            let freeze_secs = if self.tour_active
-                && self.settings.skip_inactive
-                && self
-                    .sources
-                    .iter()
-                    .any(|s| s.source_id == id && s.kind == SourceKind::P2pa)
-            {
-                11
+            let is_p2pa = p2pa_ids.contains(&id);
+            let freeze_secs = if self.tour_active && self.settings.skip_inactive && is_p2pa {
+                16
             } else {
                 FREEZE_SECONDS
             };
+            let start_wait = if is_p2pa { 35 } else { 30 };
             if indices.iter().any(|&i| {
                 let t = &self.tiles[i];
                 t.last_frame_at.map_or_else(
-                    || t.started.elapsed().as_secs() < 30,
+                    || t.started.elapsed().as_secs() < start_wait,
                     |at| at.elapsed().as_secs() < freeze_secs,
                 )
             }) {

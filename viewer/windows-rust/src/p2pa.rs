@@ -250,17 +250,23 @@ fn start_runtime() -> io::Result<(Runtime, Child)> {
         .spawn()?;
     Ok((runtime, child))
 }
-const MAX_EARLY_FRAMES: usize = 32;
+pub const WORKER_OPEN_GAP: Duration = Duration::from_millis(90);
+const MAX_EARLY_FRAMES: usize = 256;
 const EARLY_FRAME_TTL: Duration = Duration::from_secs(5);
-const ACCOUNT_STALL_FAILURES: u32 = 4;
+const ACCOUNT_STALL_FAILURES: u32 = 6;
 const ACCOUNT_STALL_IDLE: Duration = Duration::from_secs(20);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FeedEvent {
+    Acked,
+    Packet(Vec<u8>),
+}
 
 struct Route {
     host: String,
     cam: String,
-    quality: u8,
     connection: Option<u32>,
-    sink: mpsc::SyncSender<Vec<u8>>,
+    sink: mpsc::SyncSender<FeedEvent>,
 }
 struct EarlyPacket {
     at: Instant,
@@ -293,6 +299,7 @@ fn route(
     routes: &Routes,
     early: &mut VecDeque<EarlyPacket>,
     last_packet: &Mutex<Instant>,
+    stall_started: &Mutex<Option<Instant>>,
     zero_packet_failures: &AtomicU32,
     stalled_channels: &Mutex<HashSet<(String, u16)>>,
     kind: u32,
@@ -305,6 +312,7 @@ fn route(
             let id = u32::from_le_bytes(id);
             if let Some(r) = map.get_mut(&arg) {
                 r.connection = Some(id);
+                let _ = r.sink.try_send(FeedEvent::Acked);
                 let now = Instant::now();
                 let mut kept = VecDeque::with_capacity(early.len());
                 while let Some(pkt) = early.pop_front() {
@@ -312,7 +320,7 @@ fn route(
                         continue;
                     }
                     if pkt.connection == id && pkt.host == r.host && pkt.cam == r.cam {
-                        let _ = r.sink.try_send(pkt.payload);
+                        let _ = r.sink.try_send(FeedEvent::Packet(pkt.payload));
                     } else {
                         kept.push_back(pkt);
                     }
@@ -340,6 +348,7 @@ fn route(
         let payload = data.split_off(arg as usize);
         let now = Instant::now();
         *last_packet.lock().unwrap() = now;
+        *stall_started.lock().unwrap() = None;
         zero_packet_failures.store(0, Ordering::Release);
         stalled_channels.lock().unwrap().clear();
         let map = routes.lock().unwrap();
@@ -347,7 +356,7 @@ fn route(
         for r in map.values() {
             if r.host == host && r.cam == cam {
                 if r.connection == Some(id) {
-                    let _ = r.sink.try_send(payload);
+                    let _ = r.sink.try_send(FeedEvent::Packet(payload));
                     return;
                 }
                 if r.connection.is_none() {
@@ -389,11 +398,13 @@ fn field(out: &mut impl Write, s: &str) -> io::Result<()> {
 pub struct Client {
     child: Mutex<Child>,
     switch_until: Mutex<Option<Instant>>,
+    last_open: Mutex<Option<Instant>>,
     cmd_tx: mpsc::SyncSender<Vec<u8>>,
     next: AtomicU32,
     routes: Routes,
     closed: Arc<AtomicBool>,
     last_packet: Arc<Mutex<Instant>>,
+    stall_started: Arc<Mutex<Option<Instant>>>,
     zero_packet_failures: Arc<AtomicU32>,
     stalled_channels: Arc<Mutex<HashSet<(String, u16)>>>,
     pub devices: Vec<Recorder>,
@@ -456,6 +467,11 @@ impl Client {
         if had_recent_packet {
             return;
         }
+        let now = Instant::now();
+        let stalled_since = {
+            let mut started = self.stall_started.lock().unwrap();
+            *started.get_or_insert(now)
+        };
         let stalled_count = {
             let mut set = self.stalled_channels.lock().unwrap();
             set.insert((host.into(), channel));
@@ -464,9 +480,11 @@ impl Client {
         let failures = self.zero_packet_failures.fetch_add(1, Ordering::AcqRel) + 1;
         let total_cameras: usize = self.devices.iter().map(|d| d.cameras.len()).sum();
         let min_channels = total_cameras.clamp(1, 2);
+        let last_pkt = *self.last_packet.lock().unwrap();
         if failures >= ACCOUNT_STALL_FAILURES
             && stalled_count >= min_channels
-            && self.last_packet.lock().unwrap().elapsed() >= idle_limit
+            && now.saturating_duration_since(stalled_since) >= idle_limit
+            && now.saturating_duration_since(last_pkt) >= idle_limit
         {
             self.invalidate();
         }
@@ -543,7 +561,7 @@ impl Client {
     ) -> Result<(Self, mpsc::Receiver<Message>, Arc<AtomicBool>), String> {
         let mut reader = child.stdout.take().unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Vec<u8>>(256);
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Vec<u8>>(512);
         let closed = Arc::new(AtomicBool::new(false));
         let writer_closed = closed.clone();
         thread::spawn(move || {
@@ -555,16 +573,19 @@ impl Client {
             }
         });
         let last_packet = Arc::new(Mutex::new(Instant::now()));
+        let stall_started = Arc::new(Mutex::new(None));
         let zero_packet_failures = Arc::new(AtomicU32::new(0));
         let stalled_channels = Arc::new(Mutex::new(HashSet::new()));
         let mut client = Client {
             switch_until: Mutex::new(None),
+            last_open: Mutex::new(None),
             cmd_tx,
             child: Mutex::new(child),
             next: AtomicU32::new(1),
             routes: Default::default(),
             closed: closed.clone(),
             last_packet: last_packet.clone(),
+            stall_started: stall_started.clone(),
             zero_packet_failures: zero_packet_failures.clone(),
             stalled_channels: stalled_channels.clone(),
             devices: vec![],
@@ -582,6 +603,7 @@ impl Client {
                         &routes,
                         &mut early,
                         &last_packet,
+                        &stall_started,
                         &zero_packet_failures,
                         &stalled_channels,
                         kind,
@@ -674,6 +696,17 @@ impl Client {
     pub fn switch_until(&self) -> Option<Instant> {
         *self.switch_until.lock().unwrap()
     }
+    /// Reserve a worker-wide open slot so sibling P2P(A) recorders sharing one
+    /// ChannelOneA / ChOneAEx process stagger StartPlay calls instead of bursting.
+    pub fn try_reserve_open(&self, min_gap: Duration) -> bool {
+        let now = Instant::now();
+        let mut last = self.last_open.lock().unwrap();
+        if last.is_some_and(|at| now.saturating_duration_since(at) < min_gap) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
     pub fn play(self: &Arc<Self>, host: &str, channel: u16, quality: u8) -> Result<Feed, String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("P2P(A) worker stopped.".into());
@@ -682,7 +715,7 @@ impl Client {
             .recorder(host)
             .and_then(|d| d.cameras.iter().find(|c| c.number == channel))
             .ok_or("Unknown A camera.")?;
-        let (tx, rx) = mpsc::sync_channel(16);
+        let (tx, rx) = mpsc::sync_channel(64);
         let slot = self.next.fetch_add(1, Ordering::Relaxed);
         let feed = Feed {
             subscription: Subscription {
@@ -698,7 +731,7 @@ impl Client {
             }
             let mut evicted = Vec::new();
             map.retain(|&old_slot, r| {
-                if r.host == host && r.cam == cam.id && r.quality == quality {
+                if r.host == host && r.cam == cam.id {
                     evicted.push(old_slot);
                     false
                 } else {
@@ -726,7 +759,6 @@ impl Client {
                 Route {
                     host: host.into(),
                     cam: cam.id.clone(),
-                    quality,
                     connection: None,
                     sink: tx,
                 },
@@ -742,7 +774,7 @@ impl Client {
 }
 pub struct Feed {
     pub subscription: Subscription,
-    pub rx: mpsc::Receiver<Vec<u8>>,
+    pub rx: mpsc::Receiver<FeedEvent>,
 }
 pub struct Subscription {
     client: Arc<Client>,
@@ -936,14 +968,28 @@ while num()==4:num()
         assert!(client.switch_until().unwrap() >= switched + Duration::from_millis(550));
         client.switching(false);
         assert!(client.switch_until().unwrap() >= switched + Duration::from_millis(800));
+        assert!(client.try_reserve_open(Duration::from_millis(50)));
+        assert!(!client.try_reserve_open(Duration::from_millis(50)));
         let a = client.play("a", 1, 1).unwrap();
         let b = client.play("b", 1, 1).unwrap();
         let timeout = Duration::from_secs(2);
-        assert_eq!(a.rx.recv_timeout(timeout).unwrap(), b"a_p\x01");
-        assert_eq!(b.rx.recv_timeout(timeout).unwrap(), b"b_p\x01");
+        assert_eq!(a.rx.recv_timeout(timeout).unwrap(), FeedEvent::Acked);
+        assert_eq!(
+            a.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"a_p\x01".to_vec())
+        );
+        assert_eq!(b.rx.recv_timeout(timeout).unwrap(), FeedEvent::Acked);
+        assert_eq!(
+            b.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"b_p\x01".to_vec())
+        );
         drop(a);
         let main = client.play("a", 1, 0).unwrap();
-        assert_eq!(main.rx.recv_timeout(timeout).unwrap(), b"a_p\x00");
+        assert_eq!(main.rx.recv_timeout(timeout).unwrap(), FeedEvent::Acked);
+        assert_eq!(
+            main.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"a_p\x00".to_vec())
+        );
         drop((b, main, client));
         assert!(!folder.exists());
     }
@@ -999,7 +1045,14 @@ while num()==4:num()
         )
         .unwrap();
         let feed = client.play("a", 1, 1).unwrap();
-        assert_eq!(feed.rx.recv_timeout(Duration::from_secs(2)).unwrap(), b"frame");
+        assert_eq!(
+            feed.rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            FeedEvent::Acked
+        );
+        assert_eq!(
+            feed.rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            FeedEvent::Packet(b"frame".to_vec())
+        );
         assert!(!client.is_closed());
         drop((feed, client));
     }
@@ -1035,10 +1088,11 @@ meta=json.dumps(dict(__type__='data',hostId=host,channelId=cam,connectId=77)).en
 packet(4,len(meta),meta+b'idr')
 packet(4,len(meta),meta+b'pframe')
 packet(3,slot1,struct.pack('<I',77))
-# Second play on same (host, cam, quality) must send stop(slot1) before play(slot2).
+# Second play on same (host, cam) even with different quality must stop(slot1) first.
 assert num()==4 and num()==slot1
 assert num()==3
 slot2,host2,cam2,channel2,quality2=num(),field(),field(),num(),num()
+assert quality2==0
 packet(3,slot2,struct.pack('<I',88))
 meta2=json.dumps(dict(__type__='data',hostId=host2,channelId=cam2,connectId=88)).encode()
 packet(4,len(meta2),meta2+b'fresh')
@@ -1064,21 +1118,37 @@ while num()==4:num()
         .unwrap();
         let timeout = Duration::from_secs(2);
         let feed1 = client.play("a", 1, 1).unwrap();
-        assert_eq!(feed1.rx.recv_timeout(timeout).unwrap(), b"idr");
-        assert_eq!(feed1.rx.recv_timeout(timeout).unwrap(), b"pframe");
-        let feed2 = client.play("a", 1, 1).unwrap();
+        assert_eq!(feed1.rx.recv_timeout(timeout).unwrap(), FeedEvent::Acked);
+        assert_eq!(
+            feed1.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"idr".to_vec())
+        );
+        assert_eq!(
+            feed1.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"pframe".to_vec())
+        );
+        let feed2 = client.play("a", 1, 0).unwrap();
         assert!(matches!(
             feed1.rx.recv_timeout(timeout),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
-        assert_eq!(feed2.rx.recv_timeout(timeout).unwrap(), b"fresh");
+        assert_eq!(feed2.rx.recv_timeout(timeout).unwrap(), FeedEvent::Acked);
+        assert_eq!(
+            feed2.rx.recv_timeout(timeout).unwrap(),
+            FeedEvent::Packet(b"fresh".to_vec())
+        );
         assert!(!client.is_closed());
         // A single offline camera retrying repeatedly must not kill a healthy worker.
-        for _ in 0..5 {
+        for _ in 0..8 {
             client.observe_stream_failure_within("a", 1, false, Duration::ZERO);
             assert!(!client.is_closed());
         }
-        // Account-wide stall across distinct cameras invalidates the worker.
+        // Burst failures right after an idle period must not immediately kill the
+        // worker before the continuous stall window elapses.
+        client.observe_stream_failure_within("b", 1, false, Duration::from_secs(20));
+        assert!(!client.is_closed());
+        // Once the continuous stall window has elapsed across distinct cameras,
+        // the worker is invalidated for recovery.
         client.observe_stream_failure_within("b", 1, false, Duration::ZERO);
         assert!(client.is_closed());
         drop((feed1, feed2, client));

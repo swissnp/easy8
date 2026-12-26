@@ -427,11 +427,26 @@ fn run_rtsp_attempt(
 // The A recorder can silently lose simultaneous StartPlay requests.
 const A_WARMUP_LIMIT: Duration = Duration::from_secs(3);
 const A_LEAD_SLOW: Duration = Duration::from_secs(2);
-const A_START_TIMEOUT: Duration = Duration::from_secs(7);
-const A_RETRY_START_TIMEOUT: Duration = Duration::from_secs(12);
+const A_ACK_TIMEOUT: Duration = Duration::from_secs(10);
+// Exceed P2PSDK_A ThreadCheckStream's ~9s automatic reconnect so transient
+// direct P2P hole-punch glitches self-heal in-place before we drop the slot.
+const A_START_TIMEOUT: Duration = Duration::from_secs(14);
+const A_RETRY_START_TIMEOUT: Duration = Duration::from_secs(20);
 const A_IDLE_TIMEOUT: Duration = Duration::from_secs(25);
-const A_DECODE_TIMEOUT: Duration = Duration::from_secs(12);
+const A_DECODE_TIMEOUT: Duration = Duration::from_secs(15);
 const A_MANUAL_DECODE_TIMEOUT: Duration = Duration::from_secs(30);
+const A_REOPEN_COOLDOWN: Duration = Duration::from_millis(400);
+
+fn a_retry_delay(failures: u32) -> Duration {
+    let secs = match failures {
+        0 | 1 => 1,
+        2 => 2,
+        3 => 4,
+        4 => 8,
+        _ => 15,
+    };
+    Duration::from_secs(secs)
+}
 
 fn decode_overdue(
     first: &OnceLock<Instant>,
@@ -498,12 +513,14 @@ fn run_a_attempt(
         .ok_or("Unknown A recorder.")?;
     let mut feeds: HashMap<(u16, u8), AStream> = HashMap::new();
     let mut retry: HashMap<(u16, u8), Option<Instant>> = HashMap::new();
-    let mut retried = HashSet::new();
+    let mut fail_counts: HashMap<(u16, u8), u32> = HashMap::new();
+    let mut last_closed: HashMap<u16, Instant> = HashMap::new();
     let mut last_open = None;
     let receiving = Arc::new(AtomicBool::new(false));
     let mut targets = desired.lock().unwrap().clone();
     let mut batch = targets.clone();
     let active = Arc::new(AtomicBool::new(false));
+    let had_channel_error = Arc::new(AtomicBool::new(false));
     send_status(
         events_tx,
         &spec.source_id,
@@ -519,9 +536,13 @@ fn run_a_attempt(
                 SessionCommand::Stop => return Ok(()),
                 SessionCommand::Restart(key) => {
                     if feeds.remove(&key).is_some() {
+                        last_closed.insert(key.0, Instant::now());
                         batch.retain(|k| *k != key);
-                        retried.insert(key);
-                        retry.insert(key, Some(Instant::now() + Duration::from_millis(500)));
+                        fail_counts.insert(key, 1);
+                        retry.insert(key, Some(Instant::now() + A_REOPEN_COOLDOWN));
+                    } else {
+                        fail_counts.remove(&key);
+                        retry.remove(&key);
                     }
                 }
                 SessionCommand::SetChannels(channels) => {
@@ -542,9 +563,17 @@ fn run_a_attempt(
                 }
             }
         }
-        feeds.retain(|key, _| targets.contains(key));
+        let now = Instant::now();
+        feeds.retain(|key, _| {
+            let keep = targets.contains(key);
+            if !keep {
+                last_closed.insert(key.0, now);
+            }
+            keep
+        });
         retry.retain(|key, _| targets.contains(key));
-        retried.retain(|key| targets.contains(key));
+        fail_counts.retain(|key, _| targets.contains(key));
+        last_closed.retain(|_, at| now.saturating_duration_since(*at) < A_REOPEN_COOLDOWN);
         // Only fresh multi-camera opens count. A cancelled page or a
         // successful retry must not shorten the next startup interval.
         if batch.len() >= 2 {
@@ -579,9 +608,15 @@ fn run_a_attempt(
                 *deadline = None;
             }
         }
-        for &key @ (ch, quality) in &targets {
+        // First pass: check active streams for health/completion and clear
+        // backoff counters once a channel has produced decoded video.
+        for &key @ (ch, _) in &targets {
             if let Some(stream) = feeds.get(&key) {
                 let now = Instant::now();
+                let decoded_once = stream.last_decoded.lock().unwrap().is_some();
+                if decoded_once {
+                    fail_counts.remove(&key);
+                }
                 let overdue = decode_overdue(
                     &stream.first_packet,
                     &stream.last_decoded,
@@ -602,10 +637,12 @@ fn run_a_attempt(
                     } else {
                         format!("P2P(A) · Channel {ch} stalled.")
                     };
+                    had_channel_error.store(true, Ordering::Release);
                     send_status(events_tx, &spec.source_id, msg, repaint);
                 }
                 // A rejected channel is local to this slot. Preserve other live feeds.
                 feeds.remove(&key);
+                last_closed.insert(ch, now);
                 client.observe_stream_failure(&spec.device_sn, ch, had_recent_packet);
                 if client.is_closed() {
                     return Err("P2P(A) worker stopped.".into());
@@ -613,24 +650,42 @@ fn run_a_attempt(
                 if !auto_reconnect && targets.len() == 1 {
                     return Err(format!("P2P(A) channel {ch} closed."));
                 }
-                let delay = if retried.insert(key) {
-                    Duration::from_millis(500)
-                } else {
-                    Duration::from_secs(2)
-                };
-                retry.insert(key, auto_reconnect.then(|| Instant::now() + delay));
+                let count = fail_counts.entry(key).or_insert(0);
+                *count = count.saturating_add(1);
+                let delay = a_retry_delay(*count);
+                retry.insert(key, auto_reconnect.then(|| now + delay));
             }
+        }
+        // Second pass: open fresh channels before retrying repeatedly-failed
+        // cameras so offline ports never starve healthy foreground tiles.
+        let ordered_opens: Vec<(u16, u8)> = targets
+            .iter()
+            .copied()
+            .filter(|k| !feeds.contains_key(k) && fail_counts.get(k).copied().unwrap_or(0) == 0)
+            .chain(
+                targets
+                    .iter()
+                    .copied()
+                    .filter(|k| !feeds.contains_key(k) && fail_counts.get(k).copied().unwrap_or(0) > 0),
+            )
+            .collect();
+        for key @ (ch, quality) in ordered_opens {
+            let now = Instant::now();
             let warming_up = feeds.len() == 1 && !receiving.load(Ordering::Acquire);
-            if client
-                .switch_until()
-                .is_some_and(|until| Instant::now() < until)
-                || !can_open_a(Instant::now(), last_open, warming_up, interval)
+            if client.switch_until().is_some_and(|until| now < until)
+                || !can_open_a(now, last_open, warming_up, interval)
+                || last_closed
+                    .get(&ch)
+                    .is_some_and(|at| now.saturating_duration_since(*at) < A_REOPEN_COOLDOWN)
                 || stop.load(Ordering::Acquire)
                 || retry
                     .get(&key)
-                    .is_some_and(|deadline| deadline.is_none_or(|t| t > Instant::now()))
+                    .is_some_and(|deadline| deadline.is_none_or(|t| t > now))
             {
                 continue;
+            }
+            if !client.try_reserve_open(crate::p2pa::WORKER_OPEN_GAP) {
+                break;
             }
             retry.remove(&key);
             let opened = Instant::now();
@@ -644,11 +699,13 @@ fn run_a_attempt(
             let last_decoded = Arc::new(Mutex::new(None));
             let decoded_at = last_decoded.clone();
             let receiving = receiving.clone();
-            let first_try = !retried.contains(&key);
+            let first_try = fail_counts.get(&key).copied().unwrap_or(0) == 0;
             let sid = spec.source_id.clone();
             let tx = events_tx.clone();
             let rp = repaint.clone();
             let active = active.clone();
+            let had_error = had_channel_error.clone();
+            let worker_error = had_channel_error.clone();
             let cancelled = Arc::new(AtomicBool::new(false));
             let done = cancelled.clone();
             let worker = thread::spawn(move || {
@@ -661,32 +718,48 @@ fn run_a_attempt(
                     if frame_done.load(Ordering::Acquire) {
                         return;
                     }
-                    *decoded_at.lock().unwrap() = Some(Instant::now());
+                    let first_decoded = decoded_at
+                        .lock()
+                        .unwrap()
+                        .replace(Instant::now())
+                        .is_none();
                     if !active.swap(true, Ordering::AcqRel) {
                         let _ = frame_tx.send(SessionEvent::Transport {
                             source_id: frame_sid.clone(),
                             mode: TransportMode::Direct,
                         });
+                        had_error.store(false, Ordering::Release);
+                        send_status(&frame_tx, &frame_sid, "P2P(A) · Direct only", &frame_rp);
+                    } else if first_decoded && had_error.swap(false, Ordering::AcqRel) {
                         send_status(&frame_tx, &frame_sid, "P2P(A) · Direct only", &frame_rp);
                     }
                     output.send(&frame_tx, frame);
                     frame_rp();
                 }));
                 let mut codec = crate::decoder::CODEC_H264;
-                let mut timeout = if !auto_reconnect {
+                let start_timeout = if !auto_reconnect {
                     A_IDLE_TIMEOUT
                 } else if first_try {
                     A_START_TIMEOUT
                 } else {
                     A_RETRY_START_TIMEOUT
                 };
+                // Wait for the bridge's StartPlay ACK before starting the
+                // direct P2P hole-punch timeout so queued RPCs cannot cut it short.
+                let mut timeout = A_ACK_TIMEOUT;
                 loop {
-                    let packet = rx.recv_timeout(timeout);
+                    let event = rx.recv_timeout(timeout);
                     if done.load(Ordering::Acquire) {
                         return;
                     }
-                    let result = match packet {
-                        Ok(data) => {
+                    let result = match event {
+                        Ok(crate::p2pa::FeedEvent::Acked) => {
+                            if first.get().is_none() {
+                                timeout = start_timeout;
+                            }
+                            continue;
+                        }
+                        Ok(crate::p2pa::FeedEvent::Packet(data)) => {
                             let now = Instant::now();
                             first.get_or_init(|| {
                                 receiving.store(true, Ordering::Release);
@@ -700,6 +773,7 @@ fn run_a_attempt(
                         Err(_) => Err(format!("P2P(A) · Channel {ch} unavailable.")),
                     };
                     if let Err(reason) = result {
+                        worker_error.store(true, Ordering::Release);
                         send_status(&tx, &sid, reason, &rp);
                         return;
                     }
@@ -1298,6 +1372,16 @@ fn run_easylive_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p2pa_retry_delay_backs_off_exponentially_to_cap() {
+        assert_eq!(a_retry_delay(1), Duration::from_secs(1));
+        assert_eq!(a_retry_delay(2), Duration::from_secs(2));
+        assert_eq!(a_retry_delay(3), Duration::from_secs(4));
+        assert_eq!(a_retry_delay(4), Duration::from_secs(8));
+        assert_eq!(a_retry_delay(5), Duration::from_secs(15));
+        assert_eq!(a_retry_delay(10), Duration::from_secs(15));
+    }
 
     #[test]
     fn continuous_undecodable_packets_cannot_postpone_first_frame_deadline() {

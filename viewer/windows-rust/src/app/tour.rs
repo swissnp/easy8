@@ -541,25 +541,34 @@ impl ChannelOneApp {
         let mut visible = HashSet::new();
         let mut repeated = vec![];
         let now = Instant::now();
-        // Allow for queued A cameras before marking them as inactive.
+        // Allow for queued A cameras (both per-recorder and across sibling
+        // recorders sharing the same worker) before marking them as inactive.
         let mut startup_delay = HashMap::new();
         let mut p2pa_sources = HashSet::new();
+        let mut worker_queued: HashMap<usize, usize> = HashMap::new();
         for src in self.sources.iter().filter(|s| s.kind == SourceKind::P2pa) {
             p2pa_sources.insert(src.source_id.clone());
-            let Some(recorder) = src
-                .a_client
-                .as_ref()
-                .and_then(|c| c.recorder(&src.device_sn))
-            else {
+            let Some(client) = src.a_client.as_ref() else {
+                continue;
+            };
+            let Some(recorder) = client.recorder(&src.device_sn) else {
                 continue;
             };
             let interval = recorder.open_interval();
+            let switch_pause = client
+                .switch_until()
+                .map_or(Duration::ZERO, |u| u.saturating_duration_since(now));
+            let worker_key = Arc::as_ptr(client) as usize;
+            let worker_pos = worker_queued.entry(worker_key).or_insert(0);
             for (i, (ch, _)) in self
                 .desired_channels_for_source(&src.source_id)
                 .into_iter()
                 .enumerate()
             {
-                startup_delay.insert((src.source_id.clone(), ch), interval * i as u32);
+                let per_rec = interval * i as u32;
+                let global = p2pa::WORKER_OPEN_GAP * (*worker_pos as u32);
+                *worker_pos += 1;
+                startup_delay.insert((src.source_id.clone(), ch), switch_pause + per_rec.max(global));
             }
         }
         for (i, t) in self.tiles.iter_mut().take(self.layout.count()).enumerate() {
@@ -570,7 +579,7 @@ impl ChannelOneApp {
             let key = (a.source_id.clone(), a.channel);
             let ready = self.source_transport.contains_key(&a.source_id);
             let is_p2pa = p2pa_sources.contains(&a.source_id);
-            let ready_grace = if is_p2pa { 10 } else { 5 };
+            let ready_grace = if is_p2pa { 15 } else { 5 };
             let freeze_grace = if ready { ready_grace } else { 25 };
             let grace = std::time::Duration::from_secs(freeze_grace)
                 + startup_delay.get(&key).copied().unwrap_or_default();
@@ -579,7 +588,7 @@ impl ChannelOneApp {
                 |ts| ts.elapsed().as_secs() >= freeze_grace,
             );
             if stalled {
-                if t.auto && a.stream == 0 && ready {
+                if t.auto && a.stream == 0 && (ready || is_p2pa) {
                     self.main_failed.insert(key.clone(), now);
                     a.stream = 1;
                     t.started = now;

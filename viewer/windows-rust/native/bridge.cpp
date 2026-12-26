@@ -357,12 +357,11 @@ static void play(u32 slot) {
       !slot)
     die();
   stop(slot);
-  // Stop any overlapping subscription on the same (host, channel, quality)
-  // before calling StartPlay so P2PSDK_A does not reuse an existing stream
-  // under a mismatched connectId, and notify the viewer that old was evicted.
+  // Stop any overlapping subscription on the same (host, channel), including
+  // quality switches, before calling StartPlay so ChOneAEx/lvmedia does not
+  // collide on the same camera iotId or reuse a mismatched connectId.
   for (auto it = feeds.begin(); it != feeds.end();) {
-    if (it->second.host == host && it->second.cid == cid &&
-        it->second.quality == quality) {
+    if (it->second.host == host && it->second.cid == cid) {
       auto old = it->first;
       ++it;
       stop(old);
@@ -406,7 +405,9 @@ static void play(u32 slot) {
   }
   {
     lock_guard<mutex> lock(conn_lock);
-    active_conns[id] = GetTickCount64();
+    // Start at 0 so the very first received frame refreshes SaveConnectInfo
+    // immediately instead of skipping the first 2 seconds.
+    active_conns[id] = 0;
   }
   feeds[slot] = {ch, id, std::move(host), std::move(cid), quality};
   u32 connection = u32(id);

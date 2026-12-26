@@ -572,9 +572,10 @@ impl ChannelOneApp {
         out[warm_end..].sort_unstable();
         let standby_count = out.len() - warm_end;
         // Keep foreground intact while capping background prefetch/standby load
-        // across all recorders sharing the same P2P(A) worker (32 streams total,
-        // enough for a 16-cam grid plus a full 16-cam next-page prefetch). Warm
-        // prefetches take global priority over standby across sibling recorders.
+        // both per-recorder (12 total streams so background streams cannot exhaust
+        // a single NVR's concurrent P2P capacity) and across sibling recorders
+        // sharing the same P2P(A) worker (32 streams total). Standby on a recorder
+        // yields immediately while any of its foreground tiles are still waiting.
         if let Some(client) = self
             .sources
             .iter()
@@ -593,10 +594,14 @@ impl ChannelOneApp {
                 .map(|s| s.source_id.as_str())
                 .collect();
             let mut client_fg: HashSet<(&str, u16)> = HashSet::new();
+            let mut fg_waiting = false;
             for tile in self.tiles.iter().take(visible_count) {
                 if let Some(a) = &tile.assignment {
                     if siblings.contains(a.source_id.as_str()) {
                         client_fg.insert((a.source_id.as_str(), a.channel));
+                    }
+                    if a.source_id == source_id && tile.last_frame_at.is_none() {
+                        fg_waiting = true;
                     }
                 }
             }
@@ -611,29 +616,47 @@ impl ChannelOneApp {
                 if src.source_id == source_id {
                     seen_self = true;
                 }
+                let src_fg = client_fg
+                    .iter()
+                    .filter(|(sid, _)| *sid == src.source_id.as_str())
+                    .count();
+                let src_budget = P2PA_RECORDER_BG_LIMIT.saturating_sub(src_fg);
                 let mut src_warm = HashSet::new();
                 for ((sid, ch), _) in &self.warm {
                     if sid == &src.source_id && !client_fg.contains(&(sid.as_str(), *ch)) {
                         src_warm.insert(*ch);
                     }
                 }
-                total_warm += src_warm.len();
+                let eff_warm = src_warm.len().min(src_budget);
+                total_warm += eff_warm;
                 if !seen_self {
-                    prior_warm += src_warm.len();
-                    let mut src_standby = HashSet::new();
-                    for ((sid, ch), _) in &self.standby {
-                        if sid == &src.source_id
-                            && !client_fg.contains(&(sid.as_str(), *ch))
-                            && !src_warm.contains(ch)
-                        {
-                            src_standby.insert(*ch);
+                    prior_warm += eff_warm;
+                    let src_waiting = self.tiles.iter().take(visible_count).any(|t| {
+                        t.last_frame_at.is_none()
+                            && t.assignment
+                                .as_ref()
+                                .is_some_and(|a| a.source_id == src.source_id)
+                    });
+                    if !src_waiting {
+                        let mut src_standby = HashSet::new();
+                        for ((sid, ch), _) in &self.standby {
+                            if sid == &src.source_id
+                                && !client_fg.contains(&(sid.as_str(), *ch))
+                                && !src_warm.contains(ch)
+                            {
+                                src_standby.insert(*ch);
+                            }
                         }
+                        prior_standby += src_standby
+                            .len()
+                            .min(src_budget.saturating_sub(eff_warm));
                     }
-                    prior_standby += src_standby.len();
                 }
             }
             let (warm_allowed, standby_allowed) = p2pa_background_allowance(
                 client_fg.len(),
+                foreground,
+                fg_waiting,
                 warm_count,
                 standby_count,
                 prior_warm,
@@ -2523,9 +2546,12 @@ fn configure_dark_theme(ctx: &egui::Context) {
 }
 
 const P2PA_WORKER_BG_LIMIT: usize = 32;
+const P2PA_RECORDER_BG_LIMIT: usize = 12;
 
 fn p2pa_background_allowance(
     client_fg: usize,
+    recorder_fg: usize,
+    recorder_fg_waiting: bool,
     warm_count: usize,
     standby_count: usize,
     prior_warm: usize,
@@ -2533,11 +2559,20 @@ fn p2pa_background_allowance(
     prior_standby: usize,
 ) -> (usize, usize) {
     let total_budget = P2PA_WORKER_BG_LIMIT.saturating_sub(client_fg);
-    let warm_allowed = total_budget.saturating_sub(prior_warm).min(warm_count);
-    let standby_budget = total_budget.saturating_sub(total_warm);
-    let standby_allowed = standby_budget
-        .saturating_sub(prior_standby)
-        .min(standby_count);
+    let recorder_budget = P2PA_RECORDER_BG_LIMIT.saturating_sub(recorder_fg);
+    let warm_allowed = total_budget
+        .saturating_sub(prior_warm)
+        .min(warm_count)
+        .min(recorder_budget);
+    let standby_allowed = if recorder_fg_waiting {
+        0
+    } else {
+        let standby_budget = total_budget.saturating_sub(total_warm);
+        standby_budget
+            .saturating_sub(prior_standby)
+            .min(standby_count)
+            .min(recorder_budget.saturating_sub(warm_allowed))
+    };
     (warm_allowed, standby_allowed)
 }
 
@@ -2587,15 +2622,41 @@ mod tests {
 
     #[test]
     fn p2pa_background_prioritizes_warm_prefetch_over_standby_up_to_32() {
-        // 16-cam grid: recorder A has 16 standby, recorder B has 16 warm prefetches.
-        // Recorder B must get all 16 prefetches while recorder A drops standby.
-        assert_eq!(p2pa_background_allowance(16, 0, 16, 0, 16, 0), (0, 0));
-        assert_eq!(p2pa_background_allowance(16, 16, 0, 0, 16, 16), (16, 0));
-        // 9-cam grid: 9 fg + 9 warm + 14 standby = 32 total.
-        assert_eq!(p2pa_background_allowance(9, 4, 10, 0, 9, 0), (4, 10));
-        assert_eq!(p2pa_background_allowance(9, 5, 10, 4, 9, 10), (5, 4));
+        // 16-cam grid: recorder A has 0 fg and 16 standby, recorder B has 0 fg and 16 warm.
+        // Per-recorder background cap limits B to 12 warm; A gets remaining 4 standby.
+        assert_eq!(
+            p2pa_background_allowance(16, 0, false, 0, 16, 0, 12, 0),
+            (0, 4)
+        );
+        assert_eq!(
+            p2pa_background_allowance(16, 0, false, 16, 0, 0, 12, 4),
+            (12, 0)
+        );
+        // Same recorder with waiting foreground tiles yields all standby immediately.
+        assert_eq!(
+            p2pa_background_allowance(8, 8, true, 0, 8, 0, 0, 0),
+            (0, 0)
+        );
+        // Single recorder with 12+ foreground keeps foreground intact and 0 background.
+        assert_eq!(
+            p2pa_background_allowance(12, 12, false, 4, 4, 0, 0, 0),
+            (0, 0)
+        );
+        // 9-cam grid split across recorders: 9 fg + 9 warm + 14 standby <= 32 worker cap,
+        // bounded per-recorder to 12 total streams.
+        assert_eq!(
+            p2pa_background_allowance(9, 4, false, 4, 10, 0, 9, 0),
+            (4, 4)
+        );
+        assert_eq!(
+            p2pa_background_allowance(9, 5, false, 5, 10, 4, 9, 4),
+            (5, 2)
+        );
         // >32-cam grid: foreground stays intact, background is 0.
-        assert_eq!(p2pa_background_allowance(36, 16, 16, 0, 16, 0), (0, 0));
+        assert_eq!(
+            p2pa_background_allowance(36, 16, false, 16, 16, 0, 16, 0),
+            (0, 0)
+        );
     }
 
     #[test]
