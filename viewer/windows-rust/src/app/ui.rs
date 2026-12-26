@@ -417,7 +417,7 @@ impl ChannelOneApp {
                                         .clicked()
                                     {
                                         self.set_layout(spec);
-                                        ui.close_menu();
+                                        icons::close_popup(ui);
                                     }
                                 }
                                 ui.separator();
@@ -433,7 +433,7 @@ impl ChannelOneApp {
                                         rows: self.layout.rows,
                                         open: true,
                                     };
-                                    ui.close_menu();
+                                    icons::close_popup(ui);
                                 }
                             },
                         );
@@ -666,7 +666,7 @@ impl ChannelOneApp {
                                     None,
                                 ) {
                                     self.open_debug_log();
-                                    ui.close_menu();
+                                    icons::close_popup(ui);
                                 }
                                 if icons::menu_row_button(
                                     ui,
@@ -675,7 +675,7 @@ impl ChannelOneApp {
                                     Some(ACCENT_RED),
                                 ) {
                                     self.clear_all_tiles();
-                                    ui.close_menu();
+                                    icons::close_popup(ui);
                                 }
                             },
                         );
@@ -817,7 +817,7 @@ impl ChannelOneApp {
                                         self.settings.default_stream = stream;
                                         self.update_quality(true);
                                         self.save_current_settings();
-                                        ui.close_menu();
+                                        icons::close_popup(ui);
                                     }
                                 }
                             },

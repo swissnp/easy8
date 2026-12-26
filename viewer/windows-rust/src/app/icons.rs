@@ -609,6 +609,11 @@ pub fn dropdown_menu_button(
     );
 }
 
+pub fn close_popup(ui: &mut Ui) {
+    ui.close_menu();
+    ui.memory_mut(|m| m.close_popup());
+}
+
 pub fn menu_row_button(ui: &mut Ui, icon: Icon, label: &str, color: Option<Color32>) -> bool {
     let text = if let Some(c) = color {
         RichText::new(label).color(c)

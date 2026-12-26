@@ -104,6 +104,7 @@ impl ChannelOneApp {
     }
 
     pub(super) fn views_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        const POPUP_W: f32 = 248.0;
         let lang = self.lang();
         let has_views = !self.settings.views.is_empty();
         icons::icon_menu_button(
@@ -115,78 +116,91 @@ impl ChannelOneApp {
             26.0,
             lang.pick("Saved views (save & load grid layouts)", "มุมมองที่บันทึก (บันทึกและโหลดเลย์เอาต์)"),
             |ui| {
-                ui.set_min_width(220.0);
-                ui.label(
-                    RichText::new(lang.pick("Saved Views", "มุมมองที่บันทึก"))
-                        .size(11.5)
-                        .strong()
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.view_name)
-                            .hint_text(lang.pick("View name…", "ชื่อมุมมอง…"))
-                            .desired_width(142.),
+                ui.set_width(POPUP_W);
+                ui.set_max_width(POPUP_W);
+                ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                    ui.label(
+                        RichText::new(lang.pick("Saved Views", "มุมมองที่บันทึก"))
+                            .size(11.5)
+                            .strong()
+                            .color(TEXT_MUTED),
                     );
-                    let name = self.view_name.trim().to_owned();
-                    let label = if self.settings.views.contains_key(&name) {
-                        lang.pick("Update", "อัปเดต")
-                    } else {
-                        lang.pick("Save", "บันทึก")
-                    };
-                    if ui
-                        .add_enabled(!name.is_empty(), egui::Button::new(label))
-                        .clicked()
-                    {
-                        self.settings.views.insert(name, self.capture_view());
-                        self.view_name.clear();
-                        self.save_current_settings();
-                        ui.close_menu();
-                    }
-                });
-                let keys: Vec<String> = self.settings.views.keys().cloned().collect();
-                if !keys.is_empty() {
-                    ui.separator();
-                    for key in keys {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_sized(
-                                    [(ui.available_width() - 28.0).max(120.0), 24.0],
-                                    egui::Button::new(&key),
-                                )
-                                .clicked()
-                            {
-                                self.load_view(self.settings.views[&key].clone(), false, ctx);
-                                self.save_current_settings();
-                                ui.close_menu();
-                            }
-                            if icons::icon_btn(
-                                ui,
-                                icons::Icon::Trash,
-                                false,
-                                Some(ACCENT_RED),
-                                24.0,
-                                lang.pick("Delete view", "ลบมุมมอง"),
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut self.view_name)
+                                .hint_text(lang.pick("View name…", "ชื่อมุมมอง…"))
+                                .desired_width(POPUP_W - 76.0),
+                        );
+                        let name = self.view_name.trim().to_owned();
+                        let label = if self.settings.views.contains_key(&name) {
+                            lang.pick("Update", "อัปเดต")
+                        } else {
+                            lang.pick("Save", "บันทึก")
+                        };
+                        let submit = edit.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            && !name.is_empty();
+                        if (ui
+                            .add_enabled(
+                                !name.is_empty(),
+                                egui::Button::new(label).min_size(Vec2::new(66.0, 24.0)),
                             )
                             .clicked()
-                            {
-                                self.settings.views.remove(&key);
-                                self.save_current_settings();
-                            }
-                        });
+                            || submit)
+                            && !name.is_empty()
+                        {
+                            self.settings.views.insert(name, self.capture_view());
+                            self.view_name.clear();
+                            self.save_current_settings();
+                            icons::close_popup(ui);
+                        }
+                    });
+                    let keys: Vec<String> = self.settings.views.keys().cloned().collect();
+                    if !keys.is_empty() {
+                        ui.separator();
+                        for key in keys {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if ui
+                                    .add_sized(
+                                        [POPUP_W - 30.0, 24.0],
+                                        egui::Button::new(RichText::new(&key)).truncate(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.load_view(self.settings.views[&key].clone(), false, ctx);
+                                    self.save_current_settings();
+                                    icons::close_popup(ui);
+                                }
+                                if icons::icon_btn(
+                                    ui,
+                                    icons::Icon::Trash,
+                                    false,
+                                    Some(ACCENT_RED),
+                                    24.0,
+                                    lang.pick("Delete view", "ลบมุมมอง"),
+                                )
+                                .clicked()
+                                {
+                                    self.settings.views.remove(&key);
+                                    self.save_current_settings();
+                                }
+                            });
+                        }
+                    } else {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "No saved views yet.",
+                                "ยังไม่มีมุมมองที่บันทึกไว้",
+                            ))
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                        );
                     }
-                } else {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "No saved views yet.",
-                            "ยังไม่มีมุมมองที่บันทึกไว้",
-                        ))
-                        .size(11.5)
-                        .color(TEXT_MUTED),
-                    );
-                }
+                });
             },
         );
     }
@@ -539,6 +553,63 @@ mod tests {
         // Unhiding restores the channel to the rotation playlist.
         restored.set_hidden_from_rotate("home", 2, false, &ctx);
         assert!(!restored.is_hidden_from_rotate("home", 2));
+        std::fs::remove_file(app.settings_path).unwrap();
+    }
+
+    #[test]
+    fn bookmark_popover_width_stays_stable_across_frames() {
+        let ctx = egui::Context::default();
+        configure_dark_theme(&ctx);
+        let mut app = setup(&ctx);
+
+        for populated in [false, true] {
+            if populated {
+                app.settings
+                    .views
+                    .insert("Lobby Grid".into(), app.capture_view());
+                app.settings.views.insert(
+                    "Very Long Camera Wall Preset Name That Should Truncate Cleanly".into(),
+                    app.capture_view(),
+                );
+            }
+            let mut popup_id = None;
+            let mut sizes = Vec::new();
+            for frame in 0..16 {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 760.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::TopBottomPanel::top("test_views_bar").show(ctx, |ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let id = ui.make_persistent_id("views_menu_btn");
+                                if frame == 0 {
+                                    ui.memory_mut(|m| m.open_popup(id));
+                                    popup_id = Some(id);
+                                }
+                                app.views_menu(ui, ctx);
+                            });
+                        });
+                    },
+                );
+                if let Some(id) = popup_id {
+                    if let Some(rect) = ctx.memory(|m| m.area_rect(id)) {
+                        sizes.push((rect.width(), rect.height()));
+                    }
+                }
+            }
+            assert!(sizes.len() >= 10, "Popup should have rendered: {sizes:?}");
+            let settled = sizes[2];
+            let final_sz = *sizes.last().unwrap();
+            assert!(
+                (final_sz.0 - settled.0).abs() < 1.0
+                    && (final_sz.1 - settled.1).abs() < 1.0
+                    && final_sz.0 < 300.0
+                    && final_sz.1 < 300.0,
+                "Bookmark popover (populated={populated}) expanded across frames: {sizes:?}"
+            );
+        }
         std::fs::remove_file(app.settings_path).unwrap();
     }
 }

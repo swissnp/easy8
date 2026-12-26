@@ -189,7 +189,7 @@ impl ChannelOneApp {
                                 {
                                     let serial = std::mem::take(&mut self.management.serial);
                                     self.refresh_account(self.accounts[i].clone(), serial, ctx);
-                                    ui.close_menu();
+                                    icons::close_popup(ui);
                                 }
                             }
                         },
