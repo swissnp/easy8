@@ -3,6 +3,7 @@
 mod app;
 mod decoder;
 mod demo;
+mod diag;
 mod easylive;
 mod layouts;
 mod p2pa;

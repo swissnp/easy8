@@ -252,6 +252,28 @@ impl ChannelOneApp {
                     );
                     self.show_transport(ui);
                     self.views_menu(ui, ctx);
+                    if ui
+                        .button("Logs")
+                        .on_hover_text(format!(
+                            "Open P2P(A) debug log ({})",
+                            diag::log_path().display()
+                        ))
+                        .clicked()
+                    {
+                        match diag::open_log_in_os() {
+                            Ok(path) => {
+                                self.banner = format!("Debug log: {}", path.display());
+                                self.banner_is_error = false;
+                            }
+                            Err(err) => {
+                                self.banner = format!(
+                                    "Debug log at {} ({err})",
+                                    diag::log_path().display()
+                                );
+                                self.banner_is_error = true;
+                            }
+                        }
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(primary(if self.sessions.is_empty() {

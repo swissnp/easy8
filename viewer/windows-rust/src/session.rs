@@ -3,6 +3,7 @@
 //! dynamic channel diffing, and unlimited auto-reconnect.
 
 use crate::decoder::{run_rtsp_ffmpeg, DecodedFrame, StreamDecoder};
+use crate::diag;
 use crate::easylive::{broker_ws_url, BrokerWebSocket, CloudAccount, EasyLiveClient};
 use crate::policy::permitted;
 use crate::sdk_lan::{NetSdk, RawVideoPacket, LOGON_DSMING, LOGON_ING, LOGON_RETRY, LOGON_SUCCESS};
@@ -498,6 +499,26 @@ impl Drop for AStream {
     }
 }
 
+fn fmt_targets(targets: &[(u16, u8)]) -> String {
+    targets
+        .iter()
+        .map(|(ch, q)| format!("{ch}:{q}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn codec_name(codec: u32) -> &'static str {
+    if codec == crate::decoder::CODEC_H264 {
+        "H264"
+    } else if codec == crate::decoder::CODEC_HEVC {
+        "HEVC"
+    } else if codec == crate::decoder::CODEC_MJPEG {
+        "MJPEG"
+    } else {
+        "OTHER"
+    }
+}
+
 fn run_a_attempt(
     spec: &SourceSpec,
     desired: &Arc<Mutex<Vec<(u16, u8)>>>,
@@ -511,6 +532,8 @@ fn run_a_attempt(
     let recorder = client
         .recorder(&spec.device_sn)
         .ok_or("Unknown A recorder.")?;
+    let host_short = diag::short_id(&spec.device_sn);
+    let rec_label = diag::clean_label(&spec.name);
     let mut feeds: HashMap<(u16, u8), AStream> = HashMap::new();
     let mut retry: HashMap<(u16, u8), Option<Instant>> = HashMap::new();
     let mut fail_counts: HashMap<(u16, u8), u32> = HashMap::new();
@@ -521,6 +544,13 @@ fn run_a_attempt(
     let mut batch = targets.clone();
     let active = Arc::new(AtomicBool::new(false));
     let had_channel_error = Arc::new(AtomicBool::new(false));
+    diag::log(
+        "p2pa.sess",
+        format!(
+            "start host={host_short} rec={rec_label} targets=[{}]",
+            fmt_targets(&targets)
+        ),
+    );
     send_status(
         events_tx,
         &spec.source_id,
@@ -529,13 +559,31 @@ fn run_a_attempt(
     );
     while !stop.load(Ordering::Relaxed) {
         if client.is_closed() {
+            diag::log(
+                "p2pa.sess",
+                format!("worker_closed host={host_short} rec={rec_label} feeds={}", feeds.len()),
+            );
             return Err("P2P(A) worker stopped.".into());
         }
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                SessionCommand::Stop => return Ok(()),
+                SessionCommand::Stop => {
+                    diag::log(
+                        "p2pa.sess",
+                        format!("cmd_stop host={host_short} rec={rec_label} feeds={}", feeds.len()),
+                    );
+                    return Ok(());
+                }
                 SessionCommand::Restart(key) => {
-                    if feeds.remove(&key).is_some() {
+                    let had_feed = feeds.remove(&key).is_some();
+                    diag::log(
+                        "p2pa.sess",
+                        format!(
+                            "cmd_restart host={host_short} rec={rec_label} ch={} q={} had_feed={had_feed}",
+                            key.0, key.1
+                        ),
+                    );
+                    if had_feed {
                         last_closed.insert(key.0, Instant::now());
                         batch.retain(|k| *k != key);
                         fail_counts.insert(key, 1);
@@ -560,6 +608,14 @@ fn run_a_attempt(
                     }
                     targets = next;
                     *desired.lock().unwrap() = targets.clone();
+                    diag::log(
+                        "p2pa.sess",
+                        format!(
+                            "targets host={host_short} rec={rec_label} targets=[{}] feeds={}",
+                            fmt_targets(&targets),
+                            feeds.len()
+                        ),
+                    );
                 }
             }
         }
@@ -610,10 +666,11 @@ fn run_a_attempt(
         }
         // First pass: check active streams for health/completion and clear
         // backoff counters once a channel has produced decoded video.
-        for &key @ (ch, _) in &targets {
+        for &key @ (ch, quality) in &targets {
             if let Some(stream) = feeds.get(&key) {
                 let now = Instant::now();
-                let decoded_once = stream.last_decoded.lock().unwrap().is_some();
+                let last_dec_at = *stream.last_decoded.lock().unwrap();
+                let decoded_once = last_dec_at.is_some();
                 if decoded_once {
                     fail_counts.remove(&key);
                 }
@@ -626,12 +683,27 @@ fn run_a_attempt(
                 if !stream.worker.is_finished() && !overdue {
                     continue;
                 }
-                let had_recent_packet = stream
-                    .last_packet_at
-                    .lock()
-                    .unwrap()
+                let last_pkt_at = *stream.last_packet_at.lock().unwrap();
+                let had_recent_packet = last_pkt_at
                     .is_some_and(|at| now.saturating_duration_since(at) < A_DECODE_TIMEOUT);
                 if overdue {
+                    let first_pkt_ago = stream
+                        .first_packet
+                        .get()
+                        .map(|t| now.saturating_duration_since(*t).as_millis() as i64)
+                        .unwrap_or(-1);
+                    let last_pkt_ago = last_pkt_at
+                        .map(|t| now.saturating_duration_since(t).as_millis() as i64)
+                        .unwrap_or(-1);
+                    let last_dec_ago = last_dec_at
+                        .map(|t| now.saturating_duration_since(t).as_millis() as i64)
+                        .unwrap_or(-1);
+                    diag::log(
+                        "p2pa.ch",
+                        format!(
+                            "decode_overdue host={host_short} rec={rec_label} ch={ch} q={quality} decoded_once={decoded_once} recent_pkt={had_recent_packet} first_pkt_ms={first_pkt_ago} last_pkt_ms={last_pkt_ago} last_dec_ms={last_dec_ago}"
+                        ),
+                    );
                     let msg = if had_recent_packet {
                         format!("P2P(A) · Channel {ch} received packets but no video.")
                     } else {
@@ -645,6 +717,10 @@ fn run_a_attempt(
                 last_closed.insert(ch, now);
                 client.observe_stream_failure(&spec.device_sn, ch, had_recent_packet);
                 if client.is_closed() {
+                    diag::log(
+                        "p2pa.sess",
+                        format!("worker_closed_after_fail host={host_short} rec={rec_label} ch={ch}"),
+                    );
                     return Err("P2P(A) worker stopped.".into());
                 }
                 if !auto_reconnect && targets.len() == 1 {
@@ -653,6 +729,13 @@ fn run_a_attempt(
                 let count = fail_counts.entry(key).or_insert(0);
                 *count = count.saturating_add(1);
                 let delay = a_retry_delay(*count);
+                diag::log(
+                    "p2pa.ch",
+                    format!(
+                        "retry_sched host={host_short} rec={rec_label} ch={ch} q={quality} fails={count} delay_s={} auto={auto_reconnect}",
+                        delay.as_secs()
+                    ),
+                );
                 retry.insert(key, auto_reconnect.then(|| now + delay));
             }
         }
@@ -689,9 +772,29 @@ fn run_a_attempt(
             }
             retry.remove(&key);
             let opened = Instant::now();
+            let attempt = fail_counts.get(&key).copied().unwrap_or(0) + 1;
             let crate::p2pa::Feed { subscription, rx } =
-                client.play(&spec.device_sn, ch, quality)?;
+                match client.play(&spec.device_sn, ch, quality) {
+                    Ok(feed) => feed,
+                    Err(e) => {
+                        diag::log(
+                            "p2pa.ch",
+                            format!(
+                                "play_err host={host_short} rec={rec_label} ch={ch} q={quality} try={attempt} err={e}"
+                            ),
+                        );
+                        return Err(e);
+                    }
+                };
             last_open = Some(Instant::now());
+            diag::log(
+                "p2pa.ch",
+                format!(
+                    "open host={host_short} rec={rec_label} ch={ch} q={quality} try={attempt} feeds={} interval_ms={} warm={warming_up}",
+                    feeds.len() + 1,
+                    interval.as_millis()
+                ),
+            );
             let first_packet = Arc::new(OnceLock::new());
             let first = first_packet.clone();
             let last_packet_at = Arc::new(Mutex::new(None));
@@ -699,7 +802,7 @@ fn run_a_attempt(
             let last_decoded = Arc::new(Mutex::new(None));
             let decoded_at = last_decoded.clone();
             let receiving = receiving.clone();
-            let first_try = fail_counts.get(&key).copied().unwrap_or(0) == 0;
+            let first_try = attempt == 1;
             let sid = spec.source_id.clone();
             let tx = events_tx.clone();
             let rp = repaint.clone();
@@ -708,6 +811,16 @@ fn run_a_attempt(
             let worker_error = had_channel_error.clone();
             let cancelled = Arc::new(AtomicBool::new(false));
             let done = cancelled.clone();
+            let log_host = host_short.clone();
+            let log_rec = rec_label.clone();
+            let frame_host = host_short.clone();
+            let frame_rec = rec_label.clone();
+            let worker_client = client.clone();
+            let pkt_count_shared = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let frame_pkt_count = pkt_count_shared.clone();
+            let frame_first_pkt = first_packet.clone();
+            let frame_count_shared = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let dec_frame_count = frame_count_shared.clone();
             let worker = thread::spawn(move || {
                 let frame_tx = tx.clone();
                 let frame_sid = sid.clone();
@@ -718,11 +831,29 @@ fn run_a_attempt(
                     if frame_done.load(Ordering::Acquire) {
                         return;
                     }
+                    let now = Instant::now();
+                    dec_frame_count.fetch_add(1, Ordering::Relaxed);
                     let first_decoded = decoded_at
                         .lock()
                         .unwrap()
-                        .replace(Instant::now())
+                        .replace(now)
                         .is_none();
+                    if first_decoded {
+                        let from_open = now.saturating_duration_since(opened).as_millis();
+                        let from_pkt = frame_first_pkt
+                            .get()
+                            .map(|t| now.saturating_duration_since(*t).as_millis() as i64)
+                            .unwrap_or(-1);
+                        diag::log(
+                            "p2pa.ch",
+                            format!(
+                                "first_frame host={frame_host} rec={frame_rec} ch={ch} q={quality} from_open_ms={from_open} from_pkt_ms={from_pkt} size={}x{} pkts={}",
+                                frame.width,
+                                frame.height,
+                                frame_pkt_count.load(Ordering::Relaxed)
+                            ),
+                        );
+                    }
                     if !active.swap(true, Ordering::AcqRel) {
                         let _ = frame_tx.send(SessionEvent::Transport {
                             source_id: frame_sid.clone(),
@@ -747,6 +878,9 @@ fn run_a_attempt(
                 // Wait for the bridge's StartPlay ACK before starting the
                 // direct P2P hole-punch timeout so queued RPCs cannot cut it short.
                 let mut timeout = A_ACK_TIMEOUT;
+                let mut acked_at: Option<Instant> = None;
+                let mut pkt_bytes: u64 = 0;
+                let mut first_head = String::new();
                 loop {
                     let event = rx.recv_timeout(timeout);
                     if done.load(Ordering::Acquire) {
@@ -754,23 +888,106 @@ fn run_a_attempt(
                     }
                     let result = match event {
                         Ok(crate::p2pa::FeedEvent::Acked) => {
+                            let now = Instant::now();
+                            acked_at = Some(now);
                             if first.get().is_none() {
                                 timeout = start_timeout;
                             }
+                            diag::log(
+                                "p2pa.ch",
+                                format!(
+                                    "ack host={log_host} rec={log_rec} ch={ch} q={quality} ack_ms={} start_to_s={}",
+                                    now.saturating_duration_since(opened).as_millis(),
+                                    start_timeout.as_secs()
+                                ),
+                            );
                             continue;
                         }
                         Ok(crate::p2pa::FeedEvent::Packet(data)) => {
                             let now = Instant::now();
+                            let pkts = pkt_count_shared.fetch_add(1, Ordering::Relaxed) + 1;
+                            pkt_bytes = pkt_bytes.saturating_add(data.len() as u64);
+                            let prev_codec = codec;
+                            codec = crate::sdk_p2p::detect_codec_from_annexb(&data, codec);
+                            let mut is_first = false;
                             first.get_or_init(|| {
+                                is_first = true;
                                 receiving.store(true, Ordering::Release);
                                 now
                             });
+                            if is_first {
+                                first_head = diag::hex_head(&data);
+                                let from_open = now.saturating_duration_since(opened).as_millis();
+                                let from_ack = acked_at
+                                    .map(|t| now.saturating_duration_since(t).as_millis() as i64)
+                                    .unwrap_or(-1);
+                                diag::log(
+                                    "p2pa.ch",
+                                    format!(
+                                        "first_pkt host={log_host} rec={log_rec} ch={ch} q={quality} from_open_ms={from_open} from_ack_ms={from_ack} len={} codec={} head={first_head}",
+                                        data.len(),
+                                        codec_name(codec)
+                                    ),
+                                );
+                            } else if codec != prev_codec {
+                                diag::log(
+                                    "p2pa.ch",
+                                    format!(
+                                        "codec_change host={log_host} rec={log_rec} ch={ch} q={quality} {}->{} pkt={pkts}",
+                                        codec_name(prev_codec),
+                                        codec_name(codec)
+                                    ),
+                                );
+                            }
                             *packet_at.lock().unwrap() = Some(now);
                             timeout = A_IDLE_TIMEOUT;
-                            codec = crate::sdk_p2p::detect_codec_from_annexb(&data, codec);
-                            decoder.push_packet(codec, &data)
+                            decoder.push_packet(codec, &data).map_err(|err| {
+                                diag::log(
+                                    "p2pa.ch",
+                                    format!(
+                                        "decoder_err host={log_host} rec={log_rec} ch={ch} q={quality} pkts={pkts} bytes={pkt_bytes} frames={} codec={} head={first_head} err={err}",
+                                        frame_count_shared.load(Ordering::Relaxed),
+                                        codec_name(codec)
+                                    ),
+                                );
+                                err
+                            })
                         }
-                        Err(_) => Err(format!("P2P(A) · Channel {ch} unavailable.")),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let pkts = pkt_count_shared.load(Ordering::Relaxed);
+                            let frames = frame_count_shared.load(Ordering::Relaxed);
+                            let kind = if acked_at.is_none() && pkts == 0 {
+                                "ack_timeout"
+                            } else if pkts == 0 {
+                                "direct_timeout"
+                            } else {
+                                "idle_timeout"
+                            };
+                            diag::log(
+                                "p2pa.ch",
+                                format!(
+                                    "{kind} host={log_host} rec={log_rec} ch={ch} q={quality} to_s={} elapsed_ms={} pkts={pkts} bytes={pkt_bytes} frames={frames} codec={}",
+                                    timeout.as_secs(),
+                                    opened.elapsed().as_millis(),
+                                    codec_name(codec)
+                                ),
+                            );
+                            Err(format!("P2P(A) · Channel {ch} unavailable."))
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            let pkts = pkt_count_shared.load(Ordering::Relaxed);
+                            let frames = frame_count_shared.load(Ordering::Relaxed);
+                            diag::log(
+                                "p2pa.ch",
+                                format!(
+                                    "feed_closed host={log_host} rec={log_rec} ch={ch} q={quality} acked={} worker_closed={} elapsed_ms={} pkts={pkts} frames={frames}",
+                                    acked_at.is_some(),
+                                    worker_client.is_closed(),
+                                    opened.elapsed().as_millis()
+                                ),
+                            );
+                            Err(format!("P2P(A) · Channel {ch} unavailable."))
+                        }
                     };
                     if let Err(reason) = result {
                         worker_error.store(true, Ordering::Release);

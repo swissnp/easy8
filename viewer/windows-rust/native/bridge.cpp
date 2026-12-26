@@ -45,6 +45,13 @@ static void reply(u32 type, u32 arg = 0, const char *p = nullptr, u32 n = 0,
   send_bytes(p, n);
   send_bytes(q, m);
 }
+static atomic<bool> shutting_down(false);
+static void diag(u32 code, const string &msg) {
+  if (shutting_down.load())
+    return;
+  u32 n = u32(min<size_t>(msg.size(), 256));
+  reply(6, code, msg.data(), n);
+}
 static void receive(void *p, DWORD n) {
   while (n) {
     DWORD count;
@@ -164,7 +171,6 @@ static HMODULE plugin;
 static char *sdk_user = nullptr;
 static mutex conn_lock;
 static map<int64_t, ULONGLONG> active_conns;
-static atomic<bool> shutting_down(false);
 static bool parse_connect_id(const char *data, size_t len, int64_t &out) {
   string_view s(data, len);
   size_t pos = s.find("\"connectId\"");
@@ -237,20 +243,46 @@ struct Control {};
 template <>
 void Target<Control>::call(const Str &id, const int &code, const Str &body,
                            const Params &fields);
+static atomic<u32> drop_type_seen[256]{};
+static atomic<u32> drop_hdr_seen(0);
 struct Stream {
   virtual Stream *copy(void *where) { return new (where) Stream; }
   virtual Stream *move_to(void *where) { return copy(where); }
   virtual int call(const Str &meta, const int64_t &n, const char *const &data) {
-    if (n <= 32 || n > 4194304 || !data || meta.len > 65536 ||
-        (data[8] != 0 && data[8] != 1))
+    if (n <= 32 || n > 4194304 || !data || meta.len > 65536) {
+      if (drop_hdr_seen.fetch_add(1) < 10) {
+        int64_t conn = -1;
+        parse_connect_id(meta.data(), meta.len, conn);
+        diag(7, "drop_hdr n=" + to_string(n) +
+                    " meta=" + to_string(meta.len) +
+                    " conn=" + to_string(conn));
+      }
       return 0;
+    }
+    unsigned char ftype = static_cast<unsigned char>(data[8]);
     u32 size;
     memcpy(&size, data + 20, 4);
+    if (ftype != 0 && ftype != 1) {
+      if (drop_type_seen[ftype].fetch_add(1) < 3) {
+        int64_t conn = -1;
+        parse_connect_id(meta.data(), meta.len, conn);
+        diag(7, "drop_type t=" + to_string(unsigned(ftype)) +
+                    " n=" + to_string(n) + " sz=" + to_string(size) +
+                    " conn=" + to_string(conn));
+      }
+      return 0;
+    }
     if (size && size <= n - 32) {
       // Refresh the SDK watchdog before synchronous stdout delivery so pipe
       // backpressure cannot cause ThreadCheckStream expiry.
       touch_connection(meta);
       reply(4, u32(meta.len), meta.data(), u32(meta.len), data + 32, size);
+    } else if (drop_hdr_seen.fetch_add(1) < 10) {
+      int64_t conn = -1;
+      parse_connect_id(meta.data(), meta.len, conn);
+      diag(7, "drop_sz t=" + to_string(unsigned(ftype)) +
+                  " n=" + to_string(n) + " sz=" + to_string(size) +
+                  " conn=" + to_string(conn));
     }
     return 0;
   }
@@ -268,13 +300,29 @@ template <>
 void Target<Control>::call(const Str &id, const int &code, const Str &body,
                            const Params &fields) {
   auto name = id.read();
-  if (name == "probe")
+  if (name == "probe") {
     ready = true;
+    return;
+  }
+  const char *safe_name = "other";
+  if (name == "init")
+    safe_name = "init";
+  else if (name == "login")
+    safe_name = "login";
+  else if (name == "list")
+    safe_name = "list";
+  else if (name == "logout")
+    safe_name = "logout";
+  else if (name == "shutdown")
+    safe_name = "shutdown";
+  diag(8, string("ctrl name=") + safe_name + " code=" + to_string(code) +
+              " len=" + to_string(body.len));
   if (name == "login") {
     logged = code == 200;
     if (!login_replied.exchange(true)) {
       reply(1, code);
     } else if (code != 200 && !shutting_down.load()) {
+      diag(9, "relogin_fail code=" + to_string(code));
       // Background re-login failed; exit so the viewer replaces this worker.
       TerminateJobObject(job, 4);
       ExitProcess(4);
@@ -325,7 +373,11 @@ static void stop(u32 slot) {
     lock_guard<mutex> lock(conn_lock);
     active_conns.erase(feed.id);
   }
+  auto t0 = GetTickCount64();
   method<void (*)(void *, int)>(feed.ch, 14)(feed.ch, feed.id);
+  auto dt = GetTickCount64() - t0;
+  diag(6, "stop slot=" + to_string(slot) + " conn=" + to_string(feed.id) +
+              " ms=" + to_string(dt));
 }
 // Registration only. Camera playback requires an explicit play command.
 static Host *prepareHost(const string &host) {
@@ -356,6 +408,7 @@ static void play(u32 slot) {
   if (!logged || host.empty() || cid.empty() || num > 256 || quality > 1 ||
       !slot)
     die();
+  auto t0 = GetTickCount64();
   stop(slot);
   // Stop any overlapping subscription on the same (host, channel), including
   // quality switches, before calling StartPlay so ChOneAEx/lvmedia does not
@@ -364,6 +417,8 @@ static void play(u32 slot) {
     if (it->second.host == host && it->second.cid == cid) {
       auto old = it->first;
       ++it;
+      diag(1, "evict old=" + to_string(old) + " new=" + to_string(slot) +
+                  " q=" + to_string(quality));
       stop(old);
       reply(3, old);
     } else {
@@ -372,23 +427,37 @@ static void play(u32 slot) {
   }
   auto h = prepareHost(host);
   if (!h) {
+    diag(2, "play_no_host slot=" + to_string(slot) + " sdk=" + to_string(num) +
+                " q=" + to_string(quality) +
+                " ms=" + to_string(GetTickCount64() - t0));
     reply(3, slot);
     return;
   }
   auto &ref = channels[host + '\0' + cid];
+  int add_rc = 0;
+  bool added = false;
   if (!ref.object) {
     auto get = method<Shared *(*)(Host *, Shared *, const Str &)>(h, 17);
     get(h, &ref, Str(cid));
     if (!ref.object) {
       Fields args{{"iotId", cid}, {"status", "1"}};
-      method<int (*)(Host *, int, const Str &, const Params &)>(h, 13)(
+      added = true;
+      add_rc = method<int (*)(Host *, int, const Str &, const Params &)>(h, 13)(
           h, num, Str(cid), Args<Str>(args, borrow).view);
       get(h, &ref, Str(cid));
     }
   }
   auto ch = ref.object;
   int32_t id = -1;
-  if (ch) {
+  if (!ch) {
+    diag(3, "play_no_ch slot=" + to_string(slot) + " sdk=" + to_string(num) +
+                " q=" + to_string(quality) + " added=" + to_string(added) +
+                " add_rc=" + to_string(add_rc) +
+                " ms=" + to_string(GetTickCount64() - t0));
+    reply(3, slot);
+    return;
+  }
+  {
     // IsVIPPanel=true matches Easy7 VIP panels and bypasses P2PSDK_A's
     // daily linkCount > linkCountMax (default 20) auto-stop limit.
     Fields args{
@@ -399,7 +468,11 @@ static void play(u32 slot) {
     id = method<int32_t (*)(void *, void *, const Params &)>(ch, 13)(
         ch, nullptr, Args<Str>(args, borrow).view);
   }
+  auto dt = GetTickCount64() - t0;
   if (id < 0) {
+    diag(4, "start_play_fail slot=" + to_string(slot) +
+                " sdk=" + to_string(num) + " q=" + to_string(quality) +
+                " rc=" + to_string(id) + " ms=" + to_string(dt));
     reply(3, slot);
     return;
   }
@@ -410,6 +483,9 @@ static void play(u32 slot) {
     active_conns[id] = 0;
   }
   feeds[slot] = {ch, id, std::move(host), std::move(cid), quality};
+  diag(5, "start_play_ok slot=" + to_string(slot) + " conn=" + to_string(id) +
+              " sdk=" + to_string(num) + " q=" + to_string(quality) +
+              " ms=" + to_string(dt));
   u32 connection = u32(id);
   reply(3, slot, (char *)&connection, 4);
 }
@@ -482,13 +558,19 @@ static HANDLE verified() {
       pid = p.th32ProcessID;
   }
   CloseHandle(snap);
-  return pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;
+  return pid ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                           FALSE, pid)
+             : nullptr;
 }
 static DWORD WINAPI watch_media_child(LPVOID param) {
   HANDLE child = static_cast<HANDLE>(param);
   WaitForSingleObject(child, INFINITE);
+  DWORD code = 0;
+  BOOL has_code = GetExitCodeProcess(child, &code);
   CloseHandle(child);
   if (!shutting_down.load()) {
+    diag(10, string("media_child_exit code=") +
+                 (has_code ? to_string(code) : "unknown"));
     // Exit immediately if the verified media child crashes or aborts so the
     // viewer replaces this worker and never uses an unverified respawn.
     TerminateJobObject(job, 3);

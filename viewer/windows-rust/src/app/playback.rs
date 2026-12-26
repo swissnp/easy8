@@ -171,6 +171,18 @@ impl ChannelOneApp {
                     |at| at.elapsed().as_secs() >= FREEZE_SECONDS,
                 );
                 if timed_out {
+                    diag::log(
+                        "p2pa.app",
+                        format!(
+                            "main_to_sub sid={} ch={} started_s={} last_frame_s={}",
+                            diag::short_id(&a.source_id),
+                            a.channel,
+                            tile.started.elapsed().as_secs(),
+                            tile.last_frame_at
+                                .map(|at| at.elapsed().as_secs() as i64)
+                                .unwrap_or(-1)
+                        ),
+                    );
                     self.main_failed
                         .insert((a.source_id.clone(), a.channel), now);
                     a.stream = 1;
@@ -215,6 +227,12 @@ impl ChannelOneApp {
             }) {
                 continue;
             }
+            let first_idx = indices[0];
+            let started_s = self.tiles[first_idx].started.elapsed().as_secs();
+            let last_frame_s = self.tiles[first_idx]
+                .last_frame_at
+                .map(|at| at.elapsed().as_secs() as i64)
+                .unwrap_or(-1);
             let mut stream = 1;
             for i in indices {
                 let tile = &mut self.tiles[i];
@@ -224,6 +242,15 @@ impl ChannelOneApp {
                 tile.last_frame = None;
                 tile.texture = None;
                 tile.frame_size = (0, 0);
+            }
+            if is_p2pa {
+                diag::log(
+                    "p2pa.app",
+                    format!(
+                        "maintain_restart sid={} ch={ch} q={stream} started_s={started_s} last_frame_s={last_frame_s}",
+                        diag::short_id(&id)
+                    ),
+                );
             }
             if self
                 .sources

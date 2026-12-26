@@ -589,12 +589,40 @@ impl ChannelOneApp {
             );
             if stalled {
                 if t.auto && a.stream == 0 && (ready || is_p2pa) {
+                    if is_p2pa {
+                        diag::log(
+                            "p2pa.tour",
+                            format!(
+                                "main_to_sub sid={} ch={} started_s={} grace_s={} ready={ready}",
+                                diag::short_id(&a.source_id),
+                                a.channel,
+                                t.started.elapsed().as_secs(),
+                                grace.as_secs()
+                            ),
+                        );
+                    }
                     self.main_failed.insert(key.clone(), now);
                     a.stream = 1;
                     t.started = now;
                     t.last_frame_at = None;
                     fallback = true;
                 } else {
+                    if is_p2pa {
+                        diag::log(
+                            "p2pa.tour",
+                            format!(
+                                "skip_inactive sid={} ch={} q={} started_s={} last_frame_s={} grace_s={} ready={ready}",
+                                diag::short_id(&a.source_id),
+                                a.channel,
+                                a.stream,
+                                t.started.elapsed().as_secs(),
+                                t.last_frame_at
+                                    .map(|ts| ts.elapsed().as_secs() as i64)
+                                    .unwrap_or(-1),
+                                grace.as_secs()
+                            ),
+                        );
+                    }
                     self.skipped.insert(key, now);
                     empty.push(i);
                     continue;

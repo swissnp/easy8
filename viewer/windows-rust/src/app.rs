@@ -12,7 +12,7 @@ use crate::settings::{
     default_settings_path, load_settings, save_settings, AppSettings, SavedSource, SavedTile,
     ScaleMode, View,
 };
-use crate::{p2pa, vault};
+use crate::{diag, p2pa, vault};
 type SignIn = (CloudAccount, String, Option<p2pa::Login>);
 type AResult = Result<(Arc<p2pa::Client>, p2pa::Login), String>;
 struct AJob {
@@ -930,6 +930,14 @@ impl ChannelOneApp {
         }
         self.a_recover_after
             .insert(key.clone(), now + Duration::from_secs(60));
+        diag::log(
+            "p2pa.app",
+            format!(
+                "recover_closed_a sid={} acct={}",
+                diag::short_id(sid),
+                diag::short_id(&key)
+            ),
+        );
         let prefix = format!("el-{key}-a-");
         self.source_transport
             .retain(|sid, _| !sid.starts_with(&prefix));
@@ -937,6 +945,14 @@ impl ChannelOneApp {
     }
 
     fn sync_a(&mut self, key: String, login: Option<p2pa::Login>, save: bool, ctx: &egui::Context) {
+        diag::log(
+            "p2pa.app",
+            format!(
+                "sync_a_start acct={} has_login={} save={save}",
+                diag::short_id(&key),
+                login.is_some()
+            ),
+        );
         let (tx, rx) = mpsc::channel();
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.a_jobs.insert(
@@ -1004,6 +1020,10 @@ impl ChannelOneApp {
             }
             let (client, login) = match result {
                 Err(error) => {
+                    diag::log(
+                        "p2pa.app",
+                        format!("sync_a_err acct={} err={error}", diag::short_id(&key)),
+                    );
                     if standalone && self.settings.standalone_a.is_none() {
                         self.management.standalone = None;
                     }
@@ -1041,6 +1061,15 @@ impl ChannelOneApp {
                 .filter(|sid| sid.starts_with(&prefix))
                 .cloned()
                 .collect();
+            diag::log(
+                "p2pa.app",
+                format!(
+                    "sync_a_ok acct={} recorders={} resume_sessions={}",
+                    diag::short_id(&key),
+                    client.devices.len(),
+                    resume.len()
+                ),
+            );
             self.remove_a(&key);
             self.skipped.retain(|(sid, _), _| !sid.starts_with(&prefix));
             self.main_failed

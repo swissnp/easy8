@@ -1,5 +1,6 @@
 //! One isolated Windows Easy7 worker serves all channels on an A account.
 //! Only direct playback is enabled. Never stage the vendor RTMP library.
+use crate::diag;
 use crate::easylive::{load_countries, Country};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -64,12 +65,30 @@ impl Recorder {
     }
 
     pub fn observe_startup(&self, clean: bool) {
-        let mut remaining = self.clean_starts_needed.lock().unwrap();
-        *remaining = if clean {
-            remaining.saturating_sub(1)
-        } else {
-            3
+        let (prev, next) = {
+            let mut remaining = self.clean_starts_needed.lock().unwrap();
+            let prev = *remaining;
+            *remaining = if clean {
+                remaining.saturating_sub(1)
+            } else {
+                3
+            };
+            (prev, *remaining)
         };
+        if prev != next {
+            diag::log(
+                "p2pa.pacing",
+                format!(
+                    "host={} rec={} clean={} remaining={}->{} interval_ms={}",
+                    diag::short_id(&self.id),
+                    diag::clean_label(&self.name),
+                    clean,
+                    prev,
+                    next,
+                    if next == 0 { 150 } else { 300 }
+                ),
+            );
+        }
     }
 }
 fn text(v: &Value) -> &str {
@@ -89,6 +108,7 @@ fn parse(v: &Value) -> Result<Vec<Recorder>, String> {
         let mut cams = Vec::new();
         let mut ids = HashSet::new();
         let list = &dev["chanlist"];
+        let mut fallback = false;
         for cam in rows(list).into_iter().flatten() {
             let id = text(&cam["iotId"]);
             if id.is_empty() || !ids.insert(id) {
@@ -114,9 +134,18 @@ fn parse(v: &Value) -> Result<Vec<Recorder>, String> {
             }
         }
         if cams.is_empty() {
-            if list["total"].as_u64().unwrap_or(0) > 0 {
+            let total = list["total"].as_u64().unwrap_or(0);
+            if total > 0 {
+                diag::log(
+                    "p2pa.list",
+                    format!(
+                        "skip_host host={} reason=empty_chanlist_with_total total={total}",
+                        diag::short_id(host)
+                    ),
+                );
                 continue;
             }
+            fallback = true;
             cams.push(Camera {
                 sdk: 1,
                 id: format!("{host}_p"),
@@ -142,6 +171,22 @@ fn parse(v: &Value) -> Result<Vec<Recorder>, String> {
             .map(|k| text(&dev[*k]))
             .find(|s| !s.is_empty())
             .unwrap_or("A recorder");
+        let sdk_min = cams.iter().map(|c| c.sdk).min().unwrap_or(0);
+        let sdk_max = cams.iter().map(|c| c.sdk).max().unwrap_or(0);
+        diag::log(
+            "p2pa.list",
+            format!(
+                "recorder idx={} host={} rec={} cams={} mode={} offset={} sdk={}..={}",
+                result.len(),
+                diag::short_id(host),
+                diag::clean_label(name),
+                cams.len(),
+                if fallback { "single_p" } else { "chanlist" },
+                offset,
+                sdk_min,
+                sdk_max,
+            ),
+        );
         result.push(Recorder {
             id: host.into(),
             name: name.into(),
@@ -265,6 +310,10 @@ pub enum FeedEvent {
 struct Route {
     host: String,
     cam: String,
+    channel: u16,
+    quality: u8,
+    requested_at: Instant,
+    queue_drops: u32,
     connection: Option<u32>,
     sink: mpsc::SyncSender<FeedEvent>,
 }
@@ -274,6 +323,10 @@ struct EarlyPacket {
     cam: String,
     connection: u32,
     payload: Vec<u8>,
+}
+struct RouteDiag {
+    unmatched_logged: u32,
+    early_overflow_logged: u32,
 }
 type Routes = Arc<Mutex<HashMap<u32, Route>>>;
 type Message = (u32, u32, Vec<u8>);
@@ -288,7 +341,11 @@ fn read_packet(r: &mut impl Read) -> io::Result<Message> {
         words.next().unwrap(),
         words.next().unwrap(),
     );
-    if len > 4194304 + 65536 || kind > 5 || (kind == 5 && len != 0) {
+    if len > 4194304 + 65536
+        || kind > 6
+        || (kind == 5 && len != 0)
+        || (kind == 6 && len > 1024)
+    {
         return Err(io::Error::other("Invalid Easy7 packet"));
     }
     let mut data = vec![0; len as usize];
@@ -298,6 +355,7 @@ fn read_packet(r: &mut impl Read) -> io::Result<Message> {
 fn route(
     routes: &Routes,
     early: &mut VecDeque<EarlyPacket>,
+    route_diag: &mut RouteDiag,
     last_packet: &Mutex<Instant>,
     stall_started: &Mutex<Option<Instant>>,
     zero_packet_failures: &AtomicU32,
@@ -311,9 +369,11 @@ fn route(
         if let Ok(id) = data.as_slice().try_into() {
             let id = u32::from_le_bytes(id);
             if let Some(r) = map.get_mut(&arg) {
+                let now = Instant::now();
+                let ack_ms = now.saturating_duration_since(r.requested_at).as_millis();
                 r.connection = Some(id);
                 let _ = r.sink.try_send(FeedEvent::Acked);
-                let now = Instant::now();
+                let mut replayed = 0u32;
                 let mut kept = VecDeque::with_capacity(early.len());
                 while let Some(pkt) = early.pop_front() {
                     if now.saturating_duration_since(pkt.at) > EARLY_FRAME_TTL {
@@ -321,14 +381,39 @@ fn route(
                     }
                     if pkt.connection == id && pkt.host == r.host && pkt.cam == r.cam {
                         let _ = r.sink.try_send(FeedEvent::Packet(pkt.payload));
+                        replayed += 1;
                     } else {
                         kept.push_back(pkt);
                     }
                 }
                 *early = kept;
+                diag::log(
+                    "p2pa.route",
+                    format!(
+                        "ack slot={arg} host={} ch={} q={} conn={id} ack_ms={ack_ms} replayed={replayed}",
+                        diag::short_id(&r.host),
+                        r.channel,
+                        r.quality
+                    ),
+                );
+            } else {
+                diag::log(
+                    "p2pa.route",
+                    format!("ack_orphan slot={arg} conn={id}"),
+                );
             }
-        } else {
-            map.remove(&arg);
+        } else if let Some(r) = map.remove(&arg) {
+            diag::log(
+                "p2pa.route",
+                format!(
+                    "bridge_closed slot={arg} host={} ch={} q={} had_conn={:?} after_ms={}",
+                    diag::short_id(&r.host),
+                    r.channel,
+                    r.quality,
+                    r.connection,
+                    r.requested_at.elapsed().as_millis()
+                ),
+            );
         }
     } else if kind == 4 && arg <= 65536 && (arg as usize) < data.len() {
         let Ok(meta) = serde_json::from_slice::<Value>(&data[..arg as usize]) else {
@@ -346,17 +431,37 @@ fn route(
         let host = text(&meta["hostId"]);
         let cam = text(&meta["channelId"]);
         let payload = data.split_off(arg as usize);
+        let payload_len = payload.len();
         let now = Instant::now();
         *last_packet.lock().unwrap() = now;
         *stall_started.lock().unwrap() = None;
         zero_packet_failures.store(0, Ordering::Release);
         stalled_channels.lock().unwrap().clear();
-        let map = routes.lock().unwrap();
+        let mut map = routes.lock().unwrap();
+        let active_routes = map.len();
         let mut pending_match = false;
-        for r in map.values() {
+        for (&slot, r) in map.iter_mut() {
             if r.host == host && r.cam == cam {
                 if r.connection == Some(id) {
-                    let _ = r.sink.try_send(FeedEvent::Packet(payload));
+                    if let Err(mpsc::TrySendError::Full(_)) =
+                        r.sink.try_send(FeedEvent::Packet(payload))
+                    {
+                        r.queue_drops = r.queue_drops.saturating_add(1);
+                        if matches!(r.queue_drops, 1 | 10 | 100 | 1000)
+                            || r.queue_drops % 2000 == 0
+                        {
+                            diag::log(
+                                "p2pa.route",
+                                format!(
+                                    "queue_full slot={slot} host={} ch={} q={} drops={}",
+                                    diag::short_id(&r.host),
+                                    r.channel,
+                                    r.quality,
+                                    r.queue_drops
+                                ),
+                            );
+                        }
+                    }
                     return;
                 }
                 if r.connection.is_none() {
@@ -374,6 +479,17 @@ fn route(
             }
             if early.len() >= MAX_EARLY_FRAMES {
                 early.pop_front();
+                if route_diag.early_overflow_logged < 10 {
+                    route_diag.early_overflow_logged += 1;
+                    diag::log(
+                        "p2pa.route",
+                        format!(
+                            "early_overflow host={} cam={} conn={id} max={MAX_EARLY_FRAMES}",
+                            diag::short_id(host),
+                            diag::short_id(cam)
+                        ),
+                    );
+                }
             }
             early.push_back(EarlyPacket {
                 at: now,
@@ -382,6 +498,16 @@ fn route(
                 connection: id,
                 payload,
             });
+        } else if route_diag.unmatched_logged < 20 {
+            route_diag.unmatched_logged += 1;
+            diag::log(
+                "p2pa.route",
+                format!(
+                    "unmatched_pkt host={} cam={} conn={id} len={payload_len} active_routes={active_routes}",
+                    diag::short_id(host),
+                    diag::short_id(cam)
+                ),
+            );
         }
     }
 }
@@ -417,6 +543,14 @@ impl std::fmt::Debug for Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "client_drop closed={} active_routes={}",
+                self.closed.load(Ordering::Acquire),
+                self.routes.lock().map(|m| m.len()).unwrap_or(0)
+            ),
+        );
         let _ = self.cmd_tx.try_send(5u32.to_le_bytes().to_vec());
         let start = Instant::now();
         let mut child = self.child.lock().unwrap();
@@ -433,22 +567,55 @@ impl Drop for Client {
 impl Client {
     pub fn login(creds: &Login, cancelled: &AtomicBool) -> Result<Arc<Self>, String> {
         let country = creds.country()?;
-        let (runtime, child) = launch()?;
-        Self::connect(runtime, child, creds, country, cancelled)
+        diag::log(
+            "p2pa.worker",
+            format!("login_start region={}", country.abbr),
+        );
+        let (runtime, child) = launch().map_err(|e| {
+            diag::log("p2pa.worker", format!("launch_err err={e}"));
+            e
+        })?;
+        Self::connect(runtime, child, creds, country, cancelled).map_err(|e| {
+            diag::log("p2pa.worker", format!("connect_err err={e}"));
+            e
+        })
     }
     fn send_cmd(&self, bytes: Vec<u8>) -> Result<(), ()> {
         if self.closed.load(Ordering::Acquire) {
             return Err(());
         }
-        self.cmd_tx.try_send(bytes).map_err(|_| {
-            self.invalidate();
+        self.cmd_tx.try_send(bytes).map_err(|e| {
+            let reason = match e {
+                mpsc::TrySendError::Full(_) => "cmd_tx_full",
+                mpsc::TrySendError::Disconnected(_) => "cmd_tx_disconnected",
+            };
+            self.invalidate_with(reason);
         })
     }
-    pub fn invalidate(&self) {
+    fn invalidate_with(&self, reason: &str) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.routes.lock().unwrap().clear();
+        let routes_cleared = {
+            let mut map = self.routes.lock().unwrap();
+            let n = map.len();
+            map.clear();
+            n
+        };
+        let exit_detail = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|mut c| c.try_wait().ok().flatten())
+            .and_then(|s| s.code())
+            .map(|c| format!("0x{:08X}", c as u32))
+            .unwrap_or_else(|| "running".into());
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "invalidate reason={reason} routes_cleared={routes_cleared} child={exit_detail}"
+            ),
+        );
         let _ = self.cmd_tx.try_send(5u32.to_le_bytes().to_vec());
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
@@ -481,12 +648,23 @@ impl Client {
         let total_cameras: usize = self.devices.iter().map(|d| d.cameras.len()).sum();
         let min_channels = total_cameras.clamp(1, 2);
         let last_pkt = *self.last_packet.lock().unwrap();
+        let stall_ms = now.saturating_duration_since(stalled_since).as_millis();
+        let last_pkt_ms = now.saturating_duration_since(last_pkt).as_millis();
+        diag::log(
+            "p2pa.stall",
+            format!(
+                "zero_pkt_fail host={} ch={channel} fails={failures}/{ACCOUNT_STALL_FAILURES} stalled={stalled_count}/{min_channels} stall_ms={stall_ms} last_pkt_ms={last_pkt_ms}",
+                diag::short_id(host),
+            ),
+        );
         if failures >= ACCOUNT_STALL_FAILURES
             && stalled_count >= min_channels
             && now.saturating_duration_since(stalled_since) >= idle_limit
             && now.saturating_duration_since(last_pkt) >= idle_limit
         {
-            self.invalidate();
+            self.invalidate_with(&format!(
+                "account_stall(fails={failures},stalled={stalled_count},last_pkt_ms={last_pkt_ms})"
+            ));
         }
     }
     fn wait_for(
@@ -559,6 +737,8 @@ impl Client {
         mut child: Child,
         cancelled: &AtomicBool,
     ) -> Result<(Self, mpsc::Receiver<Message>, Arc<AtomicBool>), String> {
+        let start_t0 = Instant::now();
+        let child_pid = child.id();
         let mut reader = child.stdout.take().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Vec<u8>>(512);
@@ -567,6 +747,10 @@ impl Client {
         thread::spawn(move || {
             while let Ok(bytes) = cmd_rx.recv() {
                 if stdin.write_all(&bytes).is_err() || stdin.flush().is_err() {
+                    diag::log(
+                        "p2pa.worker",
+                        format!("writer_pipe_err pid={child_pid}"),
+                    );
                     writer_closed.store(true, Ordering::Release);
                     break;
                 }
@@ -597,11 +781,20 @@ impl Client {
         let ready = connected.clone();
         thread::spawn(move || {
             let mut early = VecDeque::new();
-            while let Ok((kind, arg, data)) = read_packet(&mut reader) {
-                if matches!(kind, 3 | 4) {
-                    route(
+            let mut route_diag = RouteDiag {
+                unmatched_logged: 0,
+                early_overflow_logged: 0,
+            };
+            let exit_err = loop {
+                match read_packet(&mut reader) {
+                    Ok((6, arg, data)) => {
+                        let msg = String::from_utf8_lossy(&data);
+                        diag::log("p2pa.bridge", format!("pid={child_pid} c={arg} {msg}"));
+                    }
+                    Ok((kind, arg, data)) if matches!(kind, 3 | 4) => route(
                         &routes,
                         &mut early,
+                        &mut route_diag,
                         &last_packet,
                         &stall_started,
                         &zero_packet_failures,
@@ -609,20 +802,43 @@ impl Client {
                         kind,
                         arg,
                         data,
-                    )
-                } else if tx.send((kind, arg, data)).is_err() && !ready.load(Ordering::Acquire) {
-                    break;
+                    ),
+                    Ok((kind, arg, data)) => {
+                        if tx.send((kind, arg, data)).is_err() && !ready.load(Ordering::Acquire) {
+                            break "startup_rx_dropped".to_string();
+                        }
+                    }
+                    Err(e) => break format!("{:?}", e.kind()),
                 }
-            }
-            closed.store(true, Ordering::Release);
-            routes.lock().unwrap().clear();
+            };
+            let was_closed = closed.swap(true, Ordering::AcqRel);
+            let cleared = {
+                let mut map = routes.lock().unwrap();
+                let n = map.len();
+                map.clear();
+                n
+            };
+            diag::log(
+                "p2pa.worker",
+                format!(
+                    "reader_exit pid={child_pid} err={exit_err} was_closed={was_closed} routes_cleared={cleared}"
+                ),
+            );
         });
+        let port_base = 40000 + rand::random::<u32>() % 19990;
         let mut init_buf = Vec::with_capacity(4);
-        word(&mut init_buf, 40000 + rand::random::<u32>() % 19990).unwrap();
+        word(&mut init_buf, port_base).unwrap();
         client
             .send_cmd(init_buf)
             .map_err(|_| "P2P(A) could not initialize the worker pipe.".to_string())?;
         client.wait_for(&rx, 0, 30, cancelled)?;
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "worker_ready pid={child_pid} port_base={port_base} ms={}",
+                start_t0.elapsed().as_millis()
+            ),
+        );
         Ok((client, rx, connected))
     }
 
@@ -646,6 +862,7 @@ impl Client {
             return Err("P2P(A) cancelled.".into());
         }
         let failed = "P2P(A) worker closed the command pipe.";
+        let login_t0 = Instant::now();
         let mut login_buf = Vec::new();
         word(&mut login_buf, 1).map_err(|_| failed)?;
         for s in [
@@ -657,13 +874,30 @@ impl Client {
             field(&mut login_buf, s).map_err(|_| failed)?;
         }
         client.send_cmd(login_buf).map_err(|_| failed)?;
-        if client.wait_for(&rx, 1, 40, cancelled)?.0 != 200 {
+        let (login_code, _) = client.wait_for(&rx, 1, 40, cancelled)?;
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "login_reply code={login_code} ms={}",
+                login_t0.elapsed().as_millis()
+            ),
+        );
+        if login_code != 200 {
             return Err("Easy7 rejected the P2P(A) sign-in.".into());
         }
+        let list_t0 = Instant::now();
         client
             .send_cmd(2u32.to_le_bytes().to_vec())
             .map_err(|_| failed)?;
-        let (_, bytes) = client.wait_for(&rx, 2, 65, cancelled)?;
+        let (list_code, bytes) = client.wait_for(&rx, 2, 65, cancelled)?;
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "list_reply code={list_code} bytes={} ms={}",
+                bytes.len(),
+                list_t0.elapsed().as_millis()
+            ),
+        );
         client.devices =
             parse(&serde_json::from_slice(&bytes).map_err(|_| "Invalid P2P(A) response.")?)?;
         for recorder in &client.devices {
@@ -676,6 +910,14 @@ impl Client {
                 .map_err(|_| failed)?;
             client.send_cmd(host_buf).map_err(|_| failed)?;
         }
+        let total_cams: usize = client.devices.iter().map(|d| d.cameras.len()).sum();
+        diag::log(
+            "p2pa.worker",
+            format!(
+                "connected recorders={} total_cams={total_cams}",
+                client.devices.len()
+            ),
+        );
         *client.last_packet.lock().unwrap() = Instant::now();
         // Mark connected before dropping rx so any late SDK control callbacks
         // (e.g. background re-login) are ignored instead of closing the worker.
@@ -711,9 +953,11 @@ impl Client {
         if self.closed.load(Ordering::Acquire) {
             return Err("P2P(A) worker stopped.".into());
         }
-        let cam = self
-            .recorder(host)
-            .and_then(|d| d.cameras.iter().find(|c| c.number == channel))
+        let recorder = self.recorder(host).ok_or("Unknown A camera.")?;
+        let cam = recorder
+            .cameras
+            .iter()
+            .find(|c| c.number == channel)
             .ok_or("Unknown A camera.")?;
         let (tx, rx) = mpsc::sync_channel(64);
         let slot = self.next.fetch_add(1, Ordering::Relaxed);
@@ -724,7 +968,7 @@ impl Client {
             },
             rx,
         };
-        let send_failed = {
+        let (send_failed, evicted_count, active_routes) = {
             let mut map = self.routes.lock().unwrap();
             if self.closed.load(Ordering::Acquire) {
                 return Err("P2P(A) worker stopped.".into());
@@ -740,7 +984,7 @@ impl Client {
             });
             let mut buf = Vec::new();
             let encoded = (|| -> io::Result<()> {
-                for old_slot in evicted {
+                for &old_slot in &evicted {
                     word(&mut buf, 4)?;
                     word(&mut buf, old_slot)?;
                 }
@@ -759,16 +1003,33 @@ impl Client {
                 Route {
                     host: host.into(),
                     cam: cam.id.clone(),
+                    channel,
+                    quality,
+                    requested_at: Instant::now(),
+                    queue_drops: 0,
                     connection: None,
                     sink: tx,
                 },
             );
-            self.cmd_tx.try_send(buf).is_err()
+            (
+                self.cmd_tx.try_send(buf).is_err(),
+                evicted.len(),
+                map.len(),
+            )
         };
         if send_failed {
-            self.invalidate();
+            self.invalidate_with("play_cmd_tx_full");
             return Err("Easy7 stream request failed.".into());
         }
+        diag::log(
+            "p2pa.route",
+            format!(
+                "play_req slot={slot} host={} rec={} ch={channel} sdk={} q={quality} evicted={evicted_count} active_routes={active_routes}",
+                diag::short_id(host),
+                diag::clean_label(&recorder.name),
+                cam.sdk,
+            ),
+        );
         Ok(feed)
     }
 }
@@ -789,7 +1050,7 @@ impl Drop for Subscription {
             self.client.cmd_tx.try_send(buf),
             Err(mpsc::TrySendError::Full(_))
         ) {
-            self.client.invalidate();
+            self.client.invalidate_with("stop_cmd_tx_full");
         }
     }
 }
@@ -852,6 +1113,20 @@ mod tests {
         }
         packet.push(0);
         assert!(read_packet(&mut &packet[..]).is_err());
+
+        let mut diag_ok = Vec::new();
+        for n in [6, 5, 4] {
+            word(&mut diag_ok, n).unwrap();
+        }
+        diag_ok.extend_from_slice(b"test");
+        assert_eq!(read_packet(&mut &diag_ok[..]).unwrap(), (6, 5, b"test".to_vec()));
+
+        let mut diag_big = Vec::new();
+        for n in [6, 5, 1025] {
+            word(&mut diag_big, n).unwrap();
+        }
+        diag_big.extend(std::iter::repeat_n(b'x', 1025));
+        assert!(read_packet(&mut &diag_big[..]).is_err());
     }
 
     #[cfg(unix)]
@@ -919,12 +1194,15 @@ def packet(kind,arg=0,data=b''):
     w.flush()
 assert 40000<=num()<60000
 packet(5,3)
+packet(6,8,b'ctrl name=init code=200 len=0')
 packet(5,8)
 packet(5,10)
 packet(0)
 assert num()==1 and [field() for i in range(3)]==['sample','fake only','TH'] and field()
+packet(6,8,b'ctrl name=login code=200 len=0')
 packet(1,200)
 assert num()==2
+packet(6,8,b'ctrl name=list code=200 len=32')
 packet(2,200,b'[{"iotId":"a"},{"iotId":"b"}]')
 assert num()==6 and field()=='a'
 assert num()==6 and field()=='b'
@@ -936,6 +1214,7 @@ for expected_host,expected_quality in [('a',1),('b',1),('a',0)]:
     assert op==3
     slot,host,cam,channel,quality=num(),field(),field(),num(),num()
     assert (host,cam,channel,quality)==(expected_host,expected_host+'_p',1,expected_quality)
+    packet(6,5,b'start_play_ok slot=1 conn=99 ms=12')
     packet(3,slot,struct.pack('<I',99))
     for cid in ('wrong',cam):
         meta=json.dumps(dict(__type__='data',hostId=host,channelId=cid,connectId=99)).encode()
