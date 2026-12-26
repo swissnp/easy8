@@ -5,6 +5,7 @@ mod decoder;
 mod demo;
 mod diag;
 mod easylive;
+mod i18n;
 mod layouts;
 mod p2pa;
 mod policy;

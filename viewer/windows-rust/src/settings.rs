@@ -113,6 +113,8 @@ pub struct AppSettings {
     pub skip_inactive: bool,
     #[serde(default)]
     pub always_fill: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 impl AppSettings {
@@ -130,6 +132,14 @@ impl AppSettings {
         self.fill = matches!(mode, ScaleMode::Fill);
         self.stretch = matches!(mode, ScaleMode::Stretch);
     }
+
+    pub fn lang(&self) -> crate::i18n::Language {
+        crate::i18n::Language::from_code(&self.language)
+    }
+
+    pub fn set_lang(&mut self, lang: crate::i18n::Language) {
+        self.language = lang.code().into();
+    }
 }
 
 fn default_layout() -> String {
@@ -146,6 +156,9 @@ fn default_rotate_interval() -> u32 {
 }
 fn default_rotate_scope() -> String {
     "active".into()
+}
+fn default_language() -> String {
+    "en".into()
 }
 
 impl Default for AppSettings {
@@ -175,6 +188,7 @@ impl Default for AppSettings {
             stretch: false,
             skip_inactive: false,
             always_fill: false,
+            language: default_language(),
         }
     }
 }

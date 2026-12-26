@@ -2,6 +2,7 @@
 
 use crate::decoder::{rotate_rgba, save_png_snapshot, DecodedFrame};
 use crate::easylive::{load_countries, CloudAccount, Country, EasyLiveClient};
+use crate::i18n::{self, Language};
 use crate::layouts::{all_presets, make_rect_layout, resolve_layout, GridLayoutSpec};
 use crate::recorder::{Mp4Recorder, RecordingResult};
 use crate::session::{
@@ -28,6 +29,7 @@ impl Drop for AJob {
 }
 use chrono::Local;
 use sha2::{Digest, Sha256};
+mod icons;
 mod management;
 mod playback;
 mod tour;
@@ -74,16 +76,17 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const BG_DARK: Color32 = Color32::from_rgb(15, 20, 26);
-const BG_PANEL: Color32 = Color32::from_rgb(18, 25, 32);
-const BG_TILE: Color32 = Color32::from_rgb(7, 10, 14);
-const BG_TILE_BAR: Color32 = Color32::from_rgb(19, 27, 35);
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 50, 62);
-const ACCENT_MINT: Color32 = Color32::from_rgb(133, 228, 193);
+const BG_DARK: Color32 = Color32::from_rgb(10, 14, 20);
+const BG_PANEL: Color32 = Color32::from_rgb(16, 22, 30);
+const BG_SURFACE: Color32 = Color32::from_rgb(22, 30, 41);
+const BG_TILE: Color32 = Color32::from_rgb(6, 9, 13);
+const BG_TILE_BAR: Color32 = Color32::from_rgb(18, 25, 34);
+const BORDER_SUBTLE: Color32 = Color32::from_rgb(34, 46, 60);
+const ACCENT_MINT: Color32 = Color32::from_rgb(94, 224, 178);
 const ACCENT_AMBER: Color32 = Color32::from_rgb(245, 197, 115);
-const ACCENT_RED: Color32 = Color32::from_rgb(225, 95, 105);
-const TEXT_MAIN: Color32 = Color32::from_rgb(239, 245, 250);
-const TEXT_MUTED: Color32 = Color32::from_rgb(143, 163, 181);
+const ACCENT_RED: Color32 = Color32::from_rgb(232, 98, 108);
+const TEXT_MAIN: Color32 = Color32::from_rgb(236, 243, 250);
+const TEXT_MUTED: Color32 = Color32::from_rgb(138, 158, 178);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TileAssignment {
@@ -303,28 +306,12 @@ pub struct ChannelOneApp {
 impl ChannelOneApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure_dark_theme(&cc.egui_ctx);
-        #[cfg(windows)]
-        if let Some(bytes) = ["LeelawUI.ttf", "tahoma.ttf"].iter().find_map(|file| {
-            std::fs::read(
-                std::path::PathBuf::from(std::env::var_os("WINDIR")?)
-                    .join("Fonts")
-                    .join(file),
-            )
-            .ok()
-        }) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("thai".into(), egui::FontData::from_owned(bytes).into());
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .push("thai".into());
-            cc.egui_ctx.set_fonts(fonts);
-        }
-
+        configure_fonts(&cc.egui_ctx);
         Self::from_settings(&cc.egui_ctx, default_settings_path())
+    }
+
+    pub(super) fn lang(&self) -> Language {
+        self.settings.lang()
     }
 
     fn from_settings(ctx: &egui::Context, settings_path: PathBuf) -> Self {
@@ -382,6 +369,13 @@ impl ChannelOneApp {
         {
             Self::restore_session(&restore_tx, id, ctx);
         }
+        let initial_banner = settings
+            .lang()
+            .pick(
+                "Click a channel or drag onto a tile · Double-click any video to maximize.",
+                "คลิกเลือกช่องกล้องหรือลากวางลงกริด · ดับเบิลคลิกที่วิดีโอเพื่อขยายเต็มช่อง",
+            )
+            .to_owned();
         let mut app = Self {
             view_name: String::new(),
             pending: HashMap::new(),
@@ -425,8 +419,7 @@ impl ChannelOneApp {
             tour_active: false,
             tour_page: 0,
             tour_last_tick: Instant::now(),
-            banner: "Select a tile, then choose a channel. Double-click a stream to maximize it."
-                .into(),
+            banner: initial_banner,
             banner_is_error: false,
             easylive_modal: EasyLiveLoginModal::new(),
             add_source_modal: AddSourceModal::default(),
@@ -520,7 +513,13 @@ impl ChannelOneApp {
             })
             .collect();
         if save_settings(&self.settings_path, &self.settings).is_err() {
-            self.banner = "Could not save preferences. Check folder permissions.".into();
+            self.banner = self
+                .lang()
+                .pick(
+                    "Could not save preferences. Check folder permissions.",
+                    "ไม่สามารถบันทึกการตั้งค่าได้ โปรดตรวจสอบสิทธิ์ของโฟลเดอร์",
+                )
+                .into();
             self.banner_is_error = true;
         }
     }
@@ -760,7 +759,10 @@ impl ChannelOneApp {
         for slot in self.pending.values_mut() {
             slot.live = false;
         }
-        self.banner = "Disconnected all sources.".into();
+        self.banner = self
+            .lang()
+            .pick("Disconnected all sources.", "ตัดการเชื่อมต่อกล้องทั้งหมดแล้ว")
+            .into();
         self.banner_is_error = false;
     }
 
@@ -963,7 +965,10 @@ impl ChannelOneApp {
                 cancelled: cancelled.clone(),
             },
         );
-        self.banner = "Syncing P2P(A)…".into();
+        self.banner = self
+            .lang()
+            .pick("Syncing P2P(A)…", "กำลังซิงค์เครื่องบันทึก P2P(A)…")
+            .into();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let result = login
@@ -1046,10 +1051,17 @@ impl ChannelOneApp {
             } else {
                 false
             };
-            self.banner = format!("Synced {} P2P(A) recorders.", client.devices.len());
+            let lang = self.lang();
+            let count = client.devices.len();
+            self.banner = match lang {
+                Language::En => format!("Synced {count} P2P(A) recorders."),
+                Language::Th => format!("ซิงค์เครื่องบันทึก P2P(A) แล้ว {count} เครื่อง"),
+            };
             if warn {
-                self.banner
-                    .push_str(" Could not save A in Credential Manager.");
+                self.banner.push_str(lang.pick(
+                    " Could not save A in Credential Manager.",
+                    " ไม่สามารถบันทึกข้อมูล P2P(A) ใน Credential Manager",
+                ));
             }
             self.banner_is_error = warn;
             // A replacement worker must only resume sources still playing
@@ -1149,8 +1161,13 @@ impl ChannelOneApp {
                 }
             } else {
                 self.failed_restores.insert(key);
-                self.banner =
-                    "Could not restore EasyLive. Check connectivity or sign in again.".into();
+                self.banner = self
+                    .lang()
+                    .pick(
+                        "Could not restore EasyLive. Check connectivity or sign in again.",
+                        "ไม่สามารถกู้คืนบัญชี EasyLive ได้ โปรดตรวจสอบอินเทอร์เน็ตหรือเข้าสู่ระบบใหม่",
+                    )
+                    .into();
                 self.banner_is_error = true;
             }
         }
@@ -1186,15 +1203,26 @@ impl ChannelOneApp {
                     self.easylive_modal.decrypt_key.clear();
                     self.easylive_modal.error.clear();
                     self.easylive_modal.open = false;
-                    self.banner = format!(
-                        "Signed in to EasyLive ({acct_name}) — synced {dev_count} recorder(s)."
-                    );
+                    let lang = self.lang();
+                    self.banner = match lang {
+                        Language::En => format!(
+                            "Signed in to EasyLive ({acct_name}) — synced {dev_count} recorder(s)."
+                        ),
+                        Language::Th => format!(
+                            "เข้าสู่ระบบ EasyLive ({acct_name}) แล้ว — ซิงค์ {dev_count} เครื่อง"
+                        ),
+                    };
                     if let Some(login) = login {
                         self.sync_a(key, Some(login), saved, ctx);
                     }
                     self.banner_is_error = remember && !saved;
                     if self.banner_is_error {
-                        self.banner="Signed in, but Windows Credential Manager could not save this session.".into();
+                        self.banner = lang
+                            .pick(
+                                "Signed in, but Windows Credential Manager could not save this session.",
+                                "เข้าสู่ระบบแล้ว แต่ไม่สามารถบันทึกเซสชันใน Windows Credential Manager ได้",
+                            )
+                            .into();
                     }
                 }
                 Err(err) => {
@@ -1399,7 +1427,13 @@ impl ChannelOneApp {
 
     fn take_snapshot(&mut self, tile_idx: usize) {
         let Some(frame) = self.tiles.get(tile_idx).and_then(|t| t.last_frame.clone()) else {
-            self.banner = "No decoded video frame available to snapshot yet.".into();
+            self.banner = self
+                .lang()
+                .pick(
+                    "No decoded video frame available to snapshot yet.",
+                    "ยังไม่มีภาพวิดีโอพร้อมสำหรับบันทึกภาพนิ่ง",
+                )
+                .into();
             self.banner_is_error = true;
             return;
         };
@@ -1407,7 +1441,10 @@ impl ChannelOneApp {
         let frame = oriented(&frame, self.tiles[tile_idx].rotation_deg);
         match save_png_snapshot(&frame, &path) {
             Ok(()) => {
-                self.banner = format!("Snapshot saved: {}", path.display());
+                self.banner = match self.lang() {
+                    Language::En => format!("Snapshot saved: {}", path.display()),
+                    Language::Th => format!("บันทึกภาพนิ่งแล้ว: {}", path.display()),
+                };
                 self.banner_is_error = false;
             }
             Err(e) => {
@@ -1435,14 +1472,21 @@ impl ChannelOneApp {
             }
             false
         });
+        let lang = self.lang();
         for result in completed {
             match result {
                 Ok((path, count)) => {
-                    self.banner = format!("Saved {count} frames to {}", path.display());
+                    self.banner = match lang {
+                        Language::En => format!("Saved {count} frames to {}", path.display()),
+                        Language::Th => format!("บันทึก {count} เฟรมไปยัง {}", path.display()),
+                    };
                     self.banner_is_error = false;
                 }
                 Err(error) => {
-                    self.banner = format!("Recording failed · {error}");
+                    self.banner = match lang {
+                        Language::En => format!("Recording failed · {error}"),
+                        Language::Th => format!("บันทึกวิดีโอล้มเหลว · {error}"),
+                    };
                     self.banner_is_error = true;
                     self.recording_errors.push(error);
                 }
@@ -1451,6 +1495,7 @@ impl ChannelOneApp {
     }
 
     fn finish_recordings(&mut self, ctx: &egui::Context) {
+        let lang = self.lang();
         let requested = ctx.input(|i| i.viewport().close_requested());
         if requested
             && (!self.finalizing.is_empty()
@@ -1464,14 +1509,14 @@ impl ChannelOneApp {
             }
         }
         if !self.recording_errors.is_empty() {
-            egui::Window::new("Recording failed")
+            egui::Window::new(lang.pick("Recording failed", "บันทึกวิดีโอล้มเหลว"))
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
                     for error in &self.recording_errors {
                         ui.label(error);
                     }
-                    if ui.button("Dismiss").clicked() {
+                    if ui.button(lang.pick("Dismiss", "ปิด")).clicked() {
                         self.recording_errors.clear();
                     }
                 });
@@ -1480,7 +1525,12 @@ impl ChannelOneApp {
             if self.finalizing.is_empty() && self.recording_errors.is_empty() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
-                self.banner = "Finishing recordings before closing…".into();
+                self.banner = lang
+                    .pick(
+                        "Finishing recordings before closing…",
+                        "กำลังปิดไฟล์วิดีโอที่บันทึกก่อนออกจากแอป…",
+                    )
+                    .into();
             }
         }
         if !self.finalizing.is_empty() || self.tiles.iter().any(|t| t.recorder.is_some()) {
@@ -1492,9 +1542,10 @@ impl ChannelOneApp {
         if tile_idx >= self.tiles.len() {
             return;
         }
+        let lang = self.lang();
         if self.tiles[tile_idx].recorder.is_some() {
             self.tiles[tile_idx].stop_recording(&mut self.finalizing);
-            self.banner = "Finishing MP4…".into();
+            self.banner = lang.pick("Finishing MP4…", "กำลังบันทึกไฟล์ MP4…").into();
             self.banner_is_error = false;
             return;
         }
@@ -1502,46 +1553,70 @@ impl ChannelOneApp {
             return;
         }
         if self.tiles[tile_idx].assignment.is_none() {
-            self.banner = "Assign a channel to the selected tile before recording.".into();
+            self.banner = lang
+                .pick(
+                    "Assign a channel to the selected tile before recording.",
+                    "กรุณาเลือกกล้องลงในช่องก่อนเริ่มบันทึกวิดีโอ",
+                )
+                .into();
             self.banner_is_error = true;
             return;
         }
         let path = Self::recording_dir().join(self.capture_name(tile_idx, "mp4"));
         let recorder = Mp4Recorder::new(path);
-        self.banner = format!("Recording MP4 to {}…", recorder.path.display());
+        self.banner = match lang {
+            Language::En => format!("Recording MP4 to {}…", recorder.path.display()),
+            Language::Th => format!("กำลังบันทึก MP4 ไปยัง {}…", recorder.path.display()),
+        };
         self.tiles[tile_idx].recorder = Some(recorder);
         self.banner_is_error = false;
     }
 
     fn account_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.lang();
         self.account_tools(ui, ctx);
-        if !self.failed_restores.is_empty() && ui.button("Retry saved sign-ins").clicked() {
-            for id in self.failed_restores.drain() {
-                Self::restore_session(&self.restore_tx, id, ctx);
-            }
-            self.banner = "Restoring saved sign-ins…".into();
-            self.banner_is_error = false;
-        }
-        if !self.failed_restores.is_empty() && ui.button("Forget unavailable sign-ins").clicked() {
-            let mut deleted = true;
-            for key in self.failed_restores.drain() {
-                self.settings.remembered.retain(|k| *k != key);
-                deleted &= vault::delete(&key);
-            }
-            self.save_current_settings();
-            self.banner = if deleted {
-                "Forgot unavailable sign-ins."
-            } else {
-                "Check Credential Manager for remaining ChannelOne entries."
-            }
-            .into();
-            self.banner_is_error = !deleted;
+        if !self.failed_restores.is_empty() {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button(lang.pick("Retry sign-ins", "ลองเข้าสู่ระบบใหม่"))
+                    .clicked()
+                {
+                    for id in self.failed_restores.drain() {
+                        Self::restore_session(&self.restore_tx, id, ctx);
+                    }
+                    self.banner = lang
+                        .pick("Restoring saved sign-ins…", "กำลังกู้คืนการเข้าสู่ระบบ…")
+                        .into();
+                    self.banner_is_error = false;
+                }
+                if ui
+                    .small_button(lang.pick("Forget", "ลืม"))
+                    .clicked()
+                {
+                    let mut deleted = true;
+                    for key in self.failed_restores.drain() {
+                        self.settings.remembered.retain(|k| *k != key);
+                        deleted &= vault::delete(&key);
+                    }
+                    self.save_current_settings();
+                    self.banner = if deleted {
+                        lang.pick("Forgot unavailable sign-ins.", "ลบข้อมูลเข้าสู่ระบบที่ไม่พร้อมใช้งานแล้ว")
+                    } else {
+                        lang.pick(
+                            "Check Credential Manager for remaining ChannelOne entries.",
+                            "ตรวจสอบ Windows Credential Manager สำหรับรายการ ChannelOne ที่เหลือ",
+                        )
+                    }
+                    .into();
+                    self.banner_is_error = !deleted;
+                }
+            });
         }
         // Signed-in EasyLive accounts
         if !self.accounts.is_empty() {
             let mut signout_idx = None;
             ui.menu_button(
-                format!("EasyLive accounts ({})", self.accounts.len()),
+                RichText::new(i18n::accounts_count_label(lang, self.accounts.len())).size(11.5),
                 |ui| {
                     for (idx, acct) in self.accounts.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -1549,7 +1624,10 @@ impl ChannelOneApp {
                                 RichText::new(format!("{} ({})", acct.account, acct.country.abbr))
                                     .size(12.),
                             );
-                            if ui.small_button("Sign out").clicked() {
+                            if ui
+                                .small_button(lang.pick("Sign out", "ออกจากระบบ"))
+                                .clicked()
+                            {
                                 signout_idx = Some(idx);
                                 ui.close_menu();
                             }
@@ -1592,14 +1670,16 @@ impl ChannelOneApp {
                     EasyLiveClient::default().logout(&mut acct);
                 });
                 self.banner = if removed {
-                    "Signed out of EasyLive."
+                    lang.pick("Signed out of EasyLive.", "ออกจากระบบ EasyLive แล้ว")
                 } else {
-                    "Signed out. Remove the saved session in Windows Credential Manager."
+                    lang.pick(
+                        "Signed out. Remove the saved session in Windows Credential Manager.",
+                        "ออกจากระบบแล้ว โปรดลบข้อมูลที่บันทึกใน Windows Credential Manager",
+                    )
                 }
                 .into();
                 self.banner_is_error = !removed;
             }
-            ui.separator();
         }
     }
 
@@ -1627,16 +1707,11 @@ impl ChannelOneApp {
             .frame(Frame::new().fill(BG_DARK).inner_margin(if self.fullscreen {
                 Margin::ZERO
             } else {
-                Margin {
-                    left: if self.show_sidebar { 0 } else { 12 },
-                    right: 12,
-                    top: 0,
-                    bottom: 0,
-                }
+                Margin::same(4)
             }))
             .show(ctx, |ui| {
                 let avail = ui.available_rect_before_wrap();
-                let gap = 2.0;
+                let gap = 3.0;
 
                 if let Some(max_idx) = self.maximized_tile {
                     self.render_single_tile(ui, ctx, max_idx, avail);
@@ -1669,17 +1744,18 @@ impl ChannelOneApp {
         idx: usize,
         rect: Rect,
     ) {
+        let lang = self.lang();
         let is_selected = self.selected_tile == idx;
         let border_color = if is_selected {
             ACCENT_MINT
         } else {
-            BORDER_SUBTLE
+            Color32::from_rgb(28, 38, 50)
         };
-        let border_width = 1_f32;
+        let border_width = if is_selected { 1.5_f32 } else { 1.0_f32 };
 
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        painter.rect_filled(rect, CornerRadius::ZERO, BG_TILE);
-        let video_rect = rect.shrink(1.);
+        painter.rect_filled(rect, CornerRadius::same(3), BG_TILE);
+        let video_rect = rect.shrink(1.5);
         let resp = ui.interact(
             video_rect,
             ui.make_persistent_id(("canvas", idx)),
@@ -1714,44 +1790,56 @@ impl ChannelOneApp {
                     .iter()
                     .any(|s| s.source_id == a.source_id && s.kind != SourceKind::Rtsp)
                 {
-                    auto = ui.selectable_label(tile.auto, "Auto quality").clicked();
+                    auto = ui
+                        .selectable_label(tile.auto, lang.pick("Auto quality", "คุณภาพอัตโนมัติ"))
+                        .clicked();
                     switch = ui
                         .button(if a.stream == 1 {
-                            "Switch to Mainstream"
+                            lang.pick("Switch to Mainstream (HD)", "สลับเป็นสตรีมหลัก (HD)")
                         } else {
-                            "Switch to Substream"
+                            lang.pick("Switch to Substream (SD)", "สลับเป็นสตรีมรอง (SD)")
                         })
                         .clicked();
                 }
                 rotate = ui
-                    .button(format!("Rotate view 90° ({}°)", tile.rotation_deg))
+                    .button(i18n::rotate_view_label(lang, tile.rotation_deg))
                     .clicked();
                 toggle_hide_rotate = ui
                     .button(if hidden_rotate {
-                        format!("Include Ch {:02} in rotate", a.channel)
+                        i18n::include_ch_rotate(lang, a.channel)
                     } else {
-                        format!("Hide Ch {:02} from rotate", a.channel)
+                        i18n::hide_ch_rotate(lang, a.channel)
                     })
                     .clicked();
-                snap = ui.button("Save snapshot (PNG)").clicked();
+                snap = ui
+                    .button(lang.pick("Save snapshot (PNG)", "บันทึกภาพนิ่ง (PNG)"))
+                    .clicked();
                 record = ui
                     .button(if tile.recorder.is_some() {
-                        "Stop recording"
+                        lang.pick("Stop recording", "หยุดบันทึกวิดีโอ")
                     } else {
-                        "Start local recording (MP4)"
+                        lang.pick("Start local recording (MP4)", "เริ่มบันทึกวิดีโอ (MP4)")
                     })
                     .clicked();
                 ui.separator();
-                clear = ui.button("Clear tile").clicked();
+                clear = ui
+                    .button(
+                        RichText::new(lang.pick("Clear tile", "ล้างช่องนี้")).color(ACCENT_RED),
+                    )
+                    .clicked();
             }
             maximize |= ui
                 .button(if self.maximized_tile == Some(idx) {
-                    "Restore tile"
+                    lang.pick("Restore tile", "ย่อกลับสู่กริด")
                 } else {
-                    "Maximize tile"
+                    lang.pick("Maximize tile", "ขยายเต็มช่อง")
                 })
                 .clicked();
-            if self.fullscreen && ui.button("Exit fullscreen").clicked() {
+            if self.fullscreen
+                && ui
+                    .button(lang.pick("Exit fullscreen", "ออกจากเต็มหน้าจอ"))
+                    .clicked()
+            {
                 self.fullscreen = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
                 ui.close_menu();
@@ -1793,8 +1881,6 @@ impl ChannelOneApp {
             let raw = tex.size_vec2();
             let turns = (tile.rotation_deg / 90) % 4;
             let draw = video_draw_rect(video_rect, raw, turns, scale_mode);
-            // Rotate texture coordinates rather than transforming every RGBA
-            // buffer. Hidden cameras only retain a reference to the latest frame.
             let mut mesh = egui::Mesh::with_texture(tex.id());
             mesh.add_rect_with_uv(
                 draw,
@@ -1807,17 +1893,12 @@ impl ChannelOneApp {
                 }
             }
             painter.add(mesh);
-        } else {
-            let msg = tile
-                .assignment
-                .as_ref()
-                .map(|a| {
-                    self.source_status
-                        .get(&a.source_id)
-                        .cloned()
-                        .unwrap_or_else(|| "Waiting for video…".into())
-                })
-                .unwrap_or_else(|| format!("{:02}", idx + 1));
+        } else if let Some(a) = &tile.assignment {
+            let msg = self
+                .source_status
+                .get(&a.source_id)
+                .cloned()
+                .unwrap_or_else(|| lang.pick("Waiting for video…", "กำลังรอสัญญาณภาพ…").into());
             painter.text(
                 video_rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1825,18 +1906,50 @@ impl ChannelOneApp {
                 egui::FontId::proportional(12.),
                 TEXT_MUTED,
             );
+        } else {
+            // Self-explanatory empty tile placeholder
+            let center = video_rect.center();
+            if video_rect.height() >= 96. && video_rect.width() >= 140. {
+                let icon_r =
+                    Rect::from_center_size(center - Vec2::new(0., 12.), Vec2::splat(22.));
+                icons::draw_icon(
+                    &painter,
+                    icon_r,
+                    icons::Icon::Camera,
+                    Color32::from_rgb(46, 60, 74),
+                );
+                painter.text(
+                    center + Vec2::new(0., 12.),
+                    egui::Align2::CENTER_CENTER,
+                    format!(
+                        "{:02} · {}",
+                        idx + 1,
+                        lang.pick("Drop camera", "วางกล้องที่นี่")
+                    ),
+                    egui::FontId::proportional(11.5),
+                    Color32::from_rgb(76, 94, 112),
+                );
+            } else {
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{:02}", idx + 1),
+                    egui::FontId::proportional(12.),
+                    Color32::from_rgb(66, 82, 98),
+                );
+            }
         }
         let Some(a) = tile.assignment.clone() else {
-            painter.rect_stroke(
-                rect,
-                CornerRadius::ZERO,
-                Stroke::new(border_width, border_color),
-                egui::StrokeKind::Inside,
-            );
+            let stroke = if resp.dnd_hover_payload::<CameraDrag>().is_some() {
+                Stroke::new(2.5_f32, ACCENT_MINT)
+            } else {
+                Stroke::new(border_width, border_color)
+            };
+            painter.rect_stroke(rect, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
             return;
         };
         let src = self.sources.iter().find(|s| s.source_id == a.source_id);
-        let name = src.map_or("Camera", |s| s.name.as_str());
+        let name = src.map_or(lang.pick("Camera", "กล้อง"), |s| s.name.as_str());
         let color = self
             .settings
             .colors
@@ -1854,7 +1967,7 @@ impl ChannelOneApp {
         } else {
             10.
         };
-        let font_size = if rect.width() >= 170. { 12.5 } else { 12. };
+        let font_size = if rect.width() >= 170. { 12.0 } else { 11.5 };
         let font = egui::FontId::proportional(font_size);
         let mut job = egui::text::LayoutJob::default();
         if rect.width() - reserve < 62. {
@@ -1867,18 +1980,21 @@ impl ChannelOneApp {
             let ch_text = if rect.width() - reserve < 115. {
                 format!("{:02}", a.channel)
             } else {
-                format!("Ch {:02}", a.channel)
+                match lang {
+                    Language::En => format!("Ch {:02}", a.channel),
+                    Language::Th => format!("ช่อง {:02}", a.channel),
+                }
             };
             job.append(&ch_text, 0., egui::TextFormat::simple(font.clone(), ch_color));
             job.append(
                 " · ",
                 0.,
-                egui::TextFormat::simple(font.clone(), Color32::from_rgb(175, 192, 208)),
+                egui::TextFormat::simple(font.clone(), Color32::from_rgb(156, 174, 192)),
             );
             job.append(
                 name,
                 0.,
-                egui::TextFormat::simple(font, Color32::from_rgb(248, 251, 255)),
+                egui::TextFormat::simple(font, Color32::from_rgb(246, 250, 255)),
             );
         }
         job.wrap.max_width = (rect.width() - reserve - 18.).clamp(12., 320.);
@@ -1886,26 +2002,32 @@ impl ChannelOneApp {
         job.wrap.break_anywhere = true;
         let galley = ui.fonts(|f| f.layout_job(job));
         let badge = Rect::from_min_size(
-            rect.min + Vec2::splat(5.),
-            galley.size() + Vec2::new(16., 7.),
+            rect.min + Vec2::splat(6.),
+            galley.size() + Vec2::new(16., 6.),
         );
         if let Some(s) = src.filter(|_| ui.rect_contains_pointer(badge)) {
-            let mut tip = format!("Ch {:02} · {} · {}", a.channel, s.name, s.channel_name(a.channel));
+            let mut tip = format!(
+                "{} {:02} · {} · {}",
+                lang.pick("Ch", "ช่อง"),
+                a.channel,
+                s.name,
+                s.channel_name(a.channel)
+            );
             if hidden_rotate {
-                tip.push_str(" (hidden from rotate)");
+                tip.push_str(lang.pick(" (hidden from rotate)", " (ซ่อนจากการหมุน)"));
             }
             resp.clone().on_hover_text(tip);
         }
         painter.rect_filled(
             badge,
-            CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(8, 12, 18, 215),
+            CornerRadius::same(5),
+            Color32::from_rgba_unmultiplied(8, 12, 18, 205),
         );
         painter.rect_filled(
-            Rect::from_min_size(badge.min, Vec2::new(5., badge.height())),
+            Rect::from_min_size(badge.min, Vec2::new(4., badge.height())),
             CornerRadius {
-                nw: 4,
-                sw: 4,
+                nw: 5,
+                sw: 5,
                 ne: 0,
                 se: 0,
             },
@@ -1913,36 +2035,38 @@ impl ChannelOneApp {
         );
         painter.rect_stroke(
             badge,
-            CornerRadius::same(4),
+            CornerRadius::same(5),
             Stroke::new(
                 1_f32,
-                Color32::from_rgba_unmultiplied(color[0], color[1], color[2], 145),
+                Color32::from_rgba_unmultiplied(color[0], color[1], color[2], 120),
             ),
             egui::StrokeKind::Inside,
         );
         painter.galley(
-            badge.min + Vec2::new(10., 3.5),
+            badge.min + Vec2::new(9., 3.0),
             galley,
-            Color32::from_rgb(248, 251, 255),
+            Color32::from_rgb(246, 250, 255),
         );
         if tile.recorder.is_some() {
             if rect.width() >= 150. {
-                let badge = Rect::from_min_size(
-                    rect.right_top() + Vec2::new(-47., 5.),
-                    Vec2::new(42., 18.),
+                let rec_badge = Rect::from_min_size(
+                    rect.right_top() + Vec2::new(-50., 6.),
+                    Vec2::new(44., 18.),
                 );
-                painter.rect_filled(badge, 4., Color32::from_rgb(188, 48, 69));
+                painter.rect_filled(rec_badge, 5., Color32::from_rgb(196, 48, 68));
                 painter.text(
-                    badge.center(),
+                    rec_badge.center(),
                     egui::Align2::CENTER_CENTER,
-                    "• REC",
+                    "● REC",
                     egui::FontId::proportional(10.),
                     Color32::WHITE,
                 );
             } else {
-                painter.circle_filled(rect.right_top() + Vec2::new(-12., 12.), 5., ACCENT_RED);
+                painter.circle_filled(rect.right_top() + Vec2::new(-12., 12.), 4.5, ACCENT_RED);
             }
         }
+
+        // Sleek floating icon hover HUD
         let hovered = ui.rect_contains_pointer(video_rect);
         if hovered && ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
             tile.last_hover = Some(Instant::now());
@@ -1950,106 +2074,189 @@ impl ChannelOneApp {
         let show = hovered
             && tile
                 .last_hover
-                .is_some_and(|time| time.elapsed().as_millis() < 2200);
-        if show && rect.height() > 56. {
+                .is_some_and(|time| time.elapsed().as_millis() < 2400);
+        if show && rect.height() > 58. {
             ctx.request_repaint_after(Duration::from_millis(250));
-            let bar = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 30.), rect.max);
+            let bar = Rect::from_min_max(
+                Pos2::new(rect.left() + 4., rect.bottom() - 32.),
+                Pos2::new(rect.right() - 4., rect.bottom() - 4.),
+            );
             painter.rect_filled(
                 bar,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(9, 17, 25, 215),
+                CornerRadius::same(6),
+                Color32::from_rgba_unmultiplied(10, 16, 23, 218),
+            );
+            painter.rect_stroke(
+                bar,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(54, 72, 92, 160)),
+                egui::StrokeKind::Inside,
             );
             ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(bar.shrink(3.))
+                    .max_rect(bar.shrink2(Vec2::new(5., 2.)))
                     .id_salt(("bar", idx)),
                 |ui| {
                     ui.set_clip_rect(bar);
-                    ui.spacing_mut().item_spacing.x = 5.;
-                    ui.spacing_mut().button_padding = Vec2::new(6., 2.);
-                    ui.spacing_mut().interact_size.y = 21.;
+                    ui.spacing_mut().item_spacing.x = 3.;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let button = |ui: &mut egui::Ui, label: &str, tip: &str| {
-                            ui.add(
-                                egui::Button::new(RichText::new(label).size(11.)).corner_radius(5.),
+                        clear |= icons::icon_btn(
+                            ui,
+                            icons::Icon::Close,
+                            false,
+                            Some(TEXT_MUTED),
+                            22.0,
+                            lang.pick("Clear tile", "ล้างช่องนี้"),
+                        )
+                        .clicked();
+                        if rect.width() >= 145. {
+                            let is_max = self.maximized_tile == Some(idx);
+                            maximize |= icons::icon_btn(
+                                ui,
+                                if is_max {
+                                    icons::Icon::Restore
+                                } else {
+                                    icons::Icon::Maximize
+                                },
+                                is_max,
+                                None,
+                                22.0,
+                                if is_max {
+                                    lang.pick("Restore grid", "ย่อกลับสู่กริด")
+                                } else {
+                                    lang.pick("Maximize tile", "ขยายเต็มช่อง")
+                                },
                             )
-                            .on_hover_text(tip)
-                            .clicked()
-                        };
-                        clear |= button(ui, "×", "Clear tile");
-                        if rect.width() >= 200. {
-                            record |= button(
+                            .clicked();
+                        }
+                        if rect.width() >= 180. {
+                            let is_rec = tile.recorder.is_some();
+                            record |= icons::icon_btn(
                                 ui,
-                                if tile.recorder.is_some() {
-                                    "Stop"
+                                icons::Icon::Record,
+                                is_rec,
+                                is_rec.then_some(ACCENT_RED),
+                                22.0,
+                                if is_rec {
+                                    lang.pick("Stop recording", "หยุดบันทึกวิดีโอ")
                                 } else {
-                                    "Rec"
+                                    lang.pick("Record MP4 locally", "บันทึกวิดีโอ MP4")
                                 },
-                                "Record MP4 locally",
-                            );
+                            )
+                            .clicked();
                         }
-                        if rect.width() >= 260. {
-                            snap |= button(ui, "Snap", "Save PNG snapshot");
-                        }
-                        if rect.width() >= 155. && src.is_some_and(|s| s.kind != SourceKind::Rtsp) {
-                            switch |= button(
+                        if rect.width() >= 210. {
+                            snap |= icons::icon_btn(
                                 ui,
-                                if a.stream == 0 { "MAIN" } else { "SUB" },
-                                if tile.auto {
-                                    "Auto quality. Click to switch manually."
-                                } else {
-                                    "Click to switch. Right-click the tile to restore auto quality."
-                                },
-                            );
+                                icons::Icon::Camera,
+                                false,
+                                None,
+                                22.0,
+                                lang.pick("Save PNG snapshot", "บันทึกภาพนิ่ง PNG"),
+                            )
+                            .clicked();
                         }
-                        if rect.width() >= 500. && tile.last_frame_at.is_some() {
-                            let (w, h) = tile.frame_size;
-                            let mut meta = format!("{w}×{h}");
-                            if let (Some(first), Some(last)) =
-                                (tile.frame_times.front(), tile.frame_times.back())
-                            {
-                                let dt = last.duration_since(*first).as_secs_f32();
-                                if dt > 0.05 {
-                                    meta.push_str(&format!(
-                                        " · {:.0} fps",
-                                        (tile.frame_times.len() - 1) as f32 / dt
-                                    ));
-                                }
-                            }
-                            if tile.rotation_deg != 0 {
-                                meta.push_str(&format!(" · {}°", tile.rotation_deg));
-                            }
-                            ui.label(RichText::new(meta).size(11.).color(TEXT_MUTED));
+                        if rect.width() >= 245. {
+                            rotate |= icons::icon_btn(
+                                ui,
+                                icons::Icon::RotateCw,
+                                tile.rotation_deg != 0,
+                                None,
+                                22.0,
+                                &i18n::rotate_view_label(lang, tile.rotation_deg),
+                            )
+                            .clicked();
                         }
-                        if rect.width() >= 340. {
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if rect.width() >= 135. && src.is_some_and(|s| s.kind != SourceKind::Rtsp) {
+                            let is_hd = a.stream == 0;
+                            let q_tip = if tile.auto {
+                                lang.pick(
+                                    "Auto quality · Click to switch HD/SD manually",
+                                    "คุณภาพอัตโนมัติ · คลิกเพื่อสลับ HD/SD เอง",
+                                )
+                            } else {
+                                lang.pick(
+                                    "Click to toggle HD/SD · Right-click to restore Auto",
+                                    "คลิกเพื่อสลับ HD/SD · คลิกขวาเพื่อกลับเป็นอัตโนมัติ",
+                                )
+                            };
+                            switch |= ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(if is_hd { "HD" } else { "SD" })
+                                            .size(10.5)
+                                            .strong()
+                                            .color(if is_hd { ACCENT_MINT } else { TEXT_MAIN }),
+                                    )
+                                    .fill(Color32::from_rgb(24, 34, 46))
+                                    .stroke(Stroke::new(
+                                        1.0_f32,
+                                        if is_hd {
+                                            Color32::from_rgb(56, 130, 106)
+                                        } else {
+                                            BORDER_SUBTLE
+                                        },
+                                    ))
+                                    .corner_radius(4.)
+                                    .min_size(Vec2::new(28., 20.)),
+                                )
+                                .on_hover_text(q_tip)
+                                .clicked();
+                        }
+                        // Left-aligned transport & stream metrics inside hover HUD
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            if rect.width() >= 290. {
                                 match self.source_transport.get(&a.source_id) {
                                     Some(TransportMode::Direct) => {
+                                        let label = if src
+                                            .is_some_and(|s| s.kind == SourceKind::P2pa)
+                                        {
+                                            lang.pick("DIRECT", "ตรง")
+                                        } else {
+                                            lang.pick("DIRECT", "ตรง")
+                                        };
                                         ui.label(
-                                            RichText::new(
-                                                if src.is_some_and(|s| s.kind == SourceKind::P2pa) {
-                                                    "DIRECT ONLY"
-                                                } else {
-                                                    "DIRECT"
-                                                },
-                                            )
-                                            .color(ACCENT_MINT)
-                                            .size(10.)
-                                            .strong(),
-                                        );
-                                    }
-                                    Some(TransportMode::Relay) => {
-                                        ui.label(
-                                            RichText::new("RELAY")
-                                                .color(ACCENT_AMBER)
+                                            RichText::new(format!("● {label}"))
+                                                .color(ACCENT_MINT)
                                                 .size(10.)
                                                 .strong(),
                                         );
                                     }
+                                    Some(TransportMode::Relay) => {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "● {}",
+                                                lang.pick("RELAY", "รีเลย์")
+                                            ))
+                                            .color(ACCENT_AMBER)
+                                            .size(10.)
+                                            .strong(),
+                                        );
+                                    }
                                     _ => {}
                                 }
-                            });
-                        }
+                            }
+                            if rect.width() >= 380. && tile.last_frame_at.is_some() {
+                                let (w, h) = tile.frame_size;
+                                let mut meta = format!("{w}×{h}");
+                                if let (Some(first), Some(last)) =
+                                    (tile.frame_times.front(), tile.frame_times.back())
+                                {
+                                    let dt = last.duration_since(*first).as_secs_f32();
+                                    if dt > 0.05 {
+                                        meta.push_str(&format!(
+                                            " · {:.0} fps",
+                                            (tile.frame_times.len() - 1) as f32 / dt
+                                        ));
+                                    }
+                                }
+                                if tile.rotation_deg != 0 {
+                                    meta.push_str(&format!(" · {}°", tile.rotation_deg));
+                                }
+                                ui.label(RichText::new(meta).size(10.5).color(TEXT_MUTED));
+                            }
+                        });
                     });
                 },
             );
@@ -2080,181 +2287,290 @@ impl ChannelOneApp {
             self.set_hidden_from_rotate(&a.source_id, a.channel, !hidden_rotate, ctx);
         }
         let stroke = if resp.dnd_hover_payload::<CameraDrag>().is_some() {
-            Stroke::new(3.0_f32, ACCENT_MINT)
+            Stroke::new(2.5_f32, ACCENT_MINT)
         } else {
             Stroke::new(border_width, border_color)
         };
-        painter.rect_stroke(rect, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
     }
 
     fn render_status_bar(&mut self, ctx: &egui::Context) {
         if self.fullscreen {
             return;
         }
+        let lang = self.lang();
+        let total_tiles = self.layout.count();
+        let assigned = self
+            .tiles
+            .iter()
+            .take(total_tiles)
+            .filter(|t| t.assignment.is_some())
+            .count();
+        let live_tiles = self
+            .tiles
+            .iter()
+            .take(total_tiles)
+            .filter(|t| {
+                t.assignment
+                    .as_ref()
+                    .is_some_and(|a| self.sessions.contains_key(&a.source_id))
+                    && t.last_frame_at.is_some()
+            })
+            .count();
+
         egui::TopBottomPanel::bottom("status_bar")
             .frame(
                 Frame::new()
-                    .fill(BG_DARK)
-                    .inner_margin(Margin::symmetric(12, 8)),
+                    .fill(BG_PANEL)
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(24, 33, 44)))
+                    .inner_margin(Margin::symmetric(10, 3)),
             )
             .show(ctx, |ui| {
-                ui.spacing_mut().interact_size.y = 16.;
+                ui.spacing_mut().interact_size.y = 18.;
                 ui.horizontal(|ui| {
+                    let dot_col = if self.banner_is_error {
+                        ACCENT_RED
+                    } else if !self.sessions.is_empty() {
+                        ACCENT_MINT
+                    } else {
+                        Color32::from_rgb(90, 108, 126)
+                    };
+                    let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.), Sense::hover());
+                    ui.painter().circle_filled(dr.center(), 3.0, dot_col);
+
                     let color = if self.banner_is_error {
                         ACCENT_RED
                     } else {
                         TEXT_MUTED
                     };
-                    ui.add(
-                        egui::Label::new(RichText::new(&self.banner).size(12.).color(color))
-                            .truncate(),
-                    )
-                    .on_hover_text(&self.banner);
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.;
+                        if icons::icon_btn(
+                            ui,
+                            icons::Icon::Log,
+                            false,
+                            Some(TEXT_MUTED),
+                            18.0,
+                            &format!(
+                                "{} ({})",
+                                lang.pick("Open P2P(A) debug log", "เปิดไฟล์บันทึก P2P(A)"),
+                                diag::log_path().display()
+                            ),
+                        )
+                        .clicked()
+                        {
+                            self.open_debug_log();
+                        }
+                        ui.label(
+                            RichText::new(i18n::status_summary(
+                                lang,
+                                total_tiles,
+                                assigned,
+                                live_tiles,
+                            ))
+                            .size(11.)
+                            .color(TEXT_MUTED),
+                        );
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&self.banner).size(11.5).color(color),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&self.banner);
+                        });
+                    });
                 });
             });
     }
 
     fn render_modals(&mut self, ctx: &egui::Context) {
+        let lang = self.lang();
         // 1. EasyLive Account Sign-In Modal
         if self.easylive_modal.open {
             let mut open = self.easylive_modal.open;
-            egui::Window::new("EasyLive · V3 and P2P(A)")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .default_width(380.0)
-                .show(ctx, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "Keep me signed in saves V3 in Windows Credential Manager. Syncing P2P(A) also saves the account password there after success. Video keys stay in memory.",
-                        )
-                        .size(11.5)
-                        .color(TEXT_MUTED),
-                    );
-                    ui.add_space(6.0);
+            egui::Window::new(lang.pick(
+                "EasyLive · V3 and P2P(A)",
+                "เข้าสู่ระบบ EasyLive · V3 และ P2P(A)",
+            ))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(390.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(lang.pick(
+                        "Keep me signed in saves V3 in Windows Credential Manager. Syncing P2P(A) also saves the account password there after success. Video keys stay in memory.",
+                        "ตัวเลือกจดจำการเข้าสู่ระบบจะบันทึก V3 ไว้ใน Windows Credential Manager และการซิงก์ P2P(A) จะบันทึกรหัสผ่านไว้หลังเชื่อมต่อสำเร็จ ส่วนรหัสวิดีโอจะอยู่ในหน่วยความจำเท่านั้น",
+                    ))
+                    .size(11.5)
+                    .color(TEXT_MUTED),
+                );
+                ui.add_space(6.0);
 
-                    ui.horizontal(|ui| {
-                        ui.label("Search Country:");
-                        ui.text_edit_singleline(&mut self.easylive_modal.country_filter);
-                    });
+                ui.horizontal(|ui| {
+                    ui.label(lang.pick("Search Country:", "ค้นหาประเทศ:"));
+                    ui.text_edit_singleline(&mut self.easylive_modal.country_filter);
+                });
 
-                    let filter = self.easylive_modal.country_filter.trim().to_ascii_lowercase();
-                    let cur_label = self
-                        .easylive_modal
-                        .countries
-                        .get(self.easylive_modal.selected_country_idx)
-                        .map(Country::label)
-                        .unwrap_or_else(|| "Select country".into());
+                let filter = self
+                    .easylive_modal
+                    .country_filter
+                    .trim()
+                    .to_ascii_lowercase();
+                let cur_label = self
+                    .easylive_modal
+                    .countries
+                    .get(self.easylive_modal.selected_country_idx)
+                    .map(Country::label)
+                    .unwrap_or_else(|| lang.pick("Select country", "เลือกประเทศ").into());
 
-                    egui::ComboBox::from_id_salt("el_country_combo")
-                        .selected_text(cur_label)
-                        .width(340.0)
-                        .show_ui(ui, |ui| {
-                            for (i, c) in self.easylive_modal.countries.iter().enumerate() {
-                                let lbl = c.label();
-                                if !filter.is_empty()
-                                    && !lbl.to_ascii_lowercase().contains(&filter)
-                                {
-                                    continue;
-                                }
-                                if ui
-                                    .selectable_label(
-                                        self.easylive_modal.selected_country_idx == i,
-                                        lbl,
-                                    )
-                                    .clicked()
-                                {
-                                    self.easylive_modal.selected_country_idx = i;
-                                }
+                egui::ComboBox::from_id_salt("el_country_combo")
+                    .selected_text(cur_label)
+                    .width(350.0)
+                    .show_ui(ui, |ui| {
+                        for (i, c) in self.easylive_modal.countries.iter().enumerate() {
+                            let lbl = c.label();
+                            if !filter.is_empty() && !lbl.to_ascii_lowercase().contains(&filter) {
+                                continue;
                             }
-                        });
-
-                    ui.add_space(6.0);
-                    egui::Grid::new("el_login_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("Account / Email:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.easylive_modal.account)
-                                    .desired_width(230.0),
-                            );
-                            ui.end_row();
-
-                            ui.label("Password:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.easylive_modal.password)
-                                    .password(true)
-                                    .desired_width(230.0),
-                            );
-                            ui.end_row();
-
-                            ui.label("Video Key (optional):");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.easylive_modal.decrypt_key)
-                                    .password(true)
-                                    .desired_width(230.0)
-                                    .hint_text("Only if stream encryption enabled"),
-                            );
-                            ui.end_row();
-                        });
-
-                    ui.add_enabled(!self.easylive_modal.busy, egui::Checkbox::new(
-                        &mut self.easylive_modal.include_a, "Also sync Easy7 P2P(A) · direct only"));
-                    ui.add_enabled(!self.easylive_modal.busy,egui::Checkbox::new(&mut self.easylive_modal.remember,"Keep me signed in on this PC"));
-                    if !self.easylive_modal.error.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(&self.easylive_modal.error)
-                                .color(ACCENT_RED)
-                                .size(12.0),
-                        );
-                    }
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let can_submit = !self.easylive_modal.busy
-                            && !self.easylive_modal.account.trim().is_empty()
-                            && !self.easylive_modal.password.is_empty();
-                        if ui
-                            .add_enabled(
-                                can_submit,
-                                egui::Button::new(if self.easylive_modal.busy {
-                                    "Signing in…"
-                                } else {
-                                    "Sign In & Sync Recorders"
-                                }),
-                            )
-                            .clicked()
-                        {
-                            if let Some(country) = self
-                                .easylive_modal
-                                .countries
-                                .get(self.easylive_modal.selected_country_idx)
-                                .cloned()
+                            if ui
+                                .selectable_label(
+                                    self.easylive_modal.selected_country_idx == i,
+                                    lbl,
+                                )
+                                .clicked()
                             {
-                                let acct = self.easylive_modal.account.clone();
-                                let pass = std::mem::take(&mut self.easylive_modal.password);
-                                let include_a = self.easylive_modal.include_a;
-                                let dkey = self.easylive_modal.decrypt_key.clone();
-                                let (tx, rx) = mpsc::channel();
-                                let ctx_c = ctx.clone();
-                                self.easylive_modal.busy = true;
-                                self.easylive_modal.error.clear();
-                                self.easylive_modal.result_rx = Some(rx);
-                                thread::spawn(move || {
-                                    let res = EasyLiveClient::default()
-                                        .login(&acct, &pass, &country, true)
-                                        .map(|a| (a, dkey, include_a.then(|| p2pa::Login {
-                                            username: acct.trim().into(), password: pass, region: country.abbr,
-                                        })));
-                                    let _ = tx.send(res);
-                                    ctx_c.request_repaint();
-                                });
+                                self.easylive_modal.selected_country_idx = i;
                             }
                         }
                     });
+
+                ui.add_space(6.0);
+                egui::Grid::new("el_login_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(lang.pick("Account / Email:", "บัญชี / อีเมล:"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.easylive_modal.account)
+                                .desired_width(230.0),
+                        );
+                        ui.end_row();
+
+                        ui.label(lang.pick("Password:", "รหัสผ่าน:"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.easylive_modal.password)
+                                .password(true)
+                                .desired_width(230.0),
+                        );
+                        ui.end_row();
+
+                        ui.label(lang.pick("Video Key (optional):", "รหัสวิดีโอ (ถ้ามี):"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.easylive_modal.decrypt_key)
+                                .password(true)
+                                .desired_width(230.0)
+                                .hint_text(lang.pick(
+                                    "Only if stream encryption enabled",
+                                    "ใส่เฉพาะเมื่อเปิดการเข้ารหัสสตรีม",
+                                )),
+                        );
+                        ui.end_row();
+                    });
+
+                ui.add_space(4.0);
+                ui.add_enabled(
+                    !self.easylive_modal.busy,
+                    egui::Checkbox::new(
+                        &mut self.easylive_modal.include_a,
+                        lang.pick(
+                            "Also sync Easy7 P2P(A) · direct only",
+                            "ซิงก์ Easy7 P2P(A) ด้วย · เชื่อมต่อตรงเท่านั้น",
+                        ),
+                    ),
+                );
+                ui.add_enabled(
+                    !self.easylive_modal.busy,
+                    egui::Checkbox::new(
+                        &mut self.easylive_modal.remember,
+                        lang.pick(
+                            "Keep me signed in on this PC",
+                            "จดจำการเข้าสู่ระบบบนเครื่องนี้",
+                        ),
+                    ),
+                );
+                if !self.easylive_modal.error.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(&self.easylive_modal.error)
+                            .color(ACCENT_RED)
+                            .size(12.0),
+                    );
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let can_submit = !self.easylive_modal.busy
+                        && !self.easylive_modal.account.trim().is_empty()
+                        && !self.easylive_modal.password.is_empty();
+                    let label = if self.easylive_modal.busy {
+                        lang.pick("Signing in…", "กำลังเข้าสู่ระบบ…")
+                    } else {
+                        lang.pick("Sign In & Sync Recorders", "เข้าสู่ระบบและซิงก์กล้อง")
+                    };
+                    if ui
+                        .add_enabled(
+                            can_submit,
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .strong()
+                                    .color(Color32::from_rgb(10, 32, 28)),
+                            )
+                            .fill(ACCENT_MINT)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(7.0),
+                        )
+                        .clicked()
+                    {
+                        if let Some(country) = self
+                            .easylive_modal
+                            .countries
+                            .get(self.easylive_modal.selected_country_idx)
+                            .cloned()
+                        {
+                            let acct = self.easylive_modal.account.clone();
+                            let pass = std::mem::take(&mut self.easylive_modal.password);
+                            let include_a = self.easylive_modal.include_a;
+                            let dkey = self.easylive_modal.decrypt_key.clone();
+                            let (tx, rx) = mpsc::channel();
+                            let ctx_c = ctx.clone();
+                            self.easylive_modal.busy = true;
+                            self.easylive_modal.error.clear();
+                            self.easylive_modal.result_rx = Some(rx);
+                            thread::spawn(move || {
+                                let res = EasyLiveClient::default()
+                                    .login(&acct, &pass, &country, true)
+                                    .map(|a| {
+                                        (
+                                            a,
+                                            dkey,
+                                            include_a.then(|| p2pa::Login {
+                                                username: acct.trim().into(),
+                                                password: pass,
+                                                region: country.abbr,
+                                            }),
+                                        )
+                                    });
+                                let _ = tx.send(res);
+                                ctx_c.request_repaint();
+                            });
+                        }
+                    }
                 });
+            });
             if !open {
                 self.easylive_modal.password.clear();
                 self.easylive_modal.decrypt_key.clear();
@@ -2266,98 +2582,116 @@ impl ChannelOneApp {
         if self.add_source_modal.open {
             let mut open = self.add_source_modal.open;
             let mut should_add = false;
-            egui::Window::new("Add LAN NVR or RTSP Camera")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .default_width(370.0)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(
-                            &mut self.add_source_modal.is_rtsp,
-                            false,
-                            "Tiandy LAN Recorder",
-                        );
-                        ui.selectable_value(
-                            &mut self.add_source_modal.is_rtsp,
-                            true,
-                            "RTSP / Direct URL",
-                        );
-                    });
-                    ui.separator();
+            egui::Window::new(lang.pick(
+                "Add LAN NVR or RTSP Camera",
+                "เพิ่มเครื่องบันทึก LAN หรือกล้อง RTSP",
+            ))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(370.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.add_source_modal.is_rtsp,
+                        false,
+                        lang.pick("Tiandy LAN Recorder", "เครื่องบันทึก Tiandy LAN"),
+                    );
+                    ui.selectable_value(
+                        &mut self.add_source_modal.is_rtsp,
+                        true,
+                        lang.pick("RTSP / Direct URL", "ลิงก์ RTSP โดยตรง"),
+                    );
+                });
+                ui.separator();
 
-                    egui::Grid::new("add_src_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("Display Name:");
+                egui::Grid::new("add_src_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(lang.pick("Display Name:", "ชื่อที่แสดง:"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.add_source_modal.name)
+                                .desired_width(220.0)
+                                .hint_text(lang.pick("e.g. Office NVR", "เช่น เครื่องบันทึกออฟฟิศ")),
+                        );
+                        ui.end_row();
+
+                        if self.add_source_modal.is_rtsp {
+                            ui.label("RTSP URL:");
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.add_source_modal.name)
+                                egui::TextEdit::singleline(&mut self.add_source_modal.rtsp_url)
                                     .desired_width(220.0)
-                                    .hint_text("e.g. Office NVR"),
+                                    .hint_text("rtsp://user:pass@ip:554/..."),
+                            );
+                            ui.end_row();
+                        } else {
+                            ui.label(lang.pick("Host / IP:", "โฮสต์ / IP:"));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.add_source_modal.host)
+                                    .desired_width(220.0),
                             );
                             ui.end_row();
 
-                            if self.add_source_modal.is_rtsp {
-                                ui.label("RTSP URL:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.add_source_modal.rtsp_url)
-                                        .desired_width(220.0)
-                                        .hint_text("rtsp://user:pass@ip:554/..."),
-                                );
-                                ui.end_row();
-                            } else {
-                                ui.label("Host / IP:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.add_source_modal.host)
-                                        .desired_width(220.0),
-                                );
-                                ui.end_row();
+                            ui.label(lang.pick("Port:", "พอร์ต:"));
+                            ui.add(
+                                egui::DragValue::new(&mut self.add_source_modal.port)
+                                    .range(1..=65535),
+                            );
+                            ui.end_row();
 
-                                ui.label("Port:");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.add_source_modal.port)
-                                        .range(1..=65535),
-                                );
-                                ui.end_row();
+                            ui.label(lang.pick("Username:", "ชื่อผู้ใช้:"));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.add_source_modal.username)
+                                    .desired_width(220.0),
+                            );
+                            ui.end_row();
 
-                                ui.label("Username:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.add_source_modal.username)
-                                        .desired_width(220.0),
-                                );
-                                ui.end_row();
+                            ui.label(lang.pick("Password:", "รหัสผ่าน:"));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.add_source_modal.password)
+                                    .password(true)
+                                    .desired_width(220.0)
+                                    .hint_text(lang.pick(
+                                        "Kept in memory only",
+                                        "เก็บในหน่วยความจำเท่านั้น",
+                                    )),
+                            );
+                            ui.end_row();
 
-                                ui.label("Password:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.add_source_modal.password)
-                                        .password(true)
-                                        .desired_width(220.0)
-                                        .hint_text("Kept in memory only"),
-                                );
-                                ui.end_row();
+                            ui.label(lang.pick("Channels:", "จำนวนช่อง:"));
+                            ui.add(
+                                egui::DragValue::new(&mut self.add_source_modal.channels)
+                                    .range(1..=64),
+                            );
+                            ui.end_row();
+                        }
+                    });
 
-                                ui.label("Channels:");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.add_source_modal.channels)
-                                        .range(1..=64),
-                                );
-                                ui.end_row();
-                            }
-                        });
-
-                    if !self.add_source_modal.error.is_empty() {
-                        ui.label(
-                            RichText::new(&self.add_source_modal.error)
-                                .color(ACCENT_RED)
-                                .size(12.0),
-                        );
-                    }
-                    ui.add_space(8.0);
-                    if ui.button("Add Source").clicked() {
-                        should_add = true;
-                    }
-                });
+                if !self.add_source_modal.error.is_empty() {
+                    ui.label(
+                        RichText::new(&self.add_source_modal.error)
+                            .color(ACCENT_RED)
+                            .size(12.0),
+                    );
+                }
+                ui.add_space(8.0);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(lang.pick("Add Source", "เพิ่มแหล่งกล้อง"))
+                                .strong()
+                                .color(Color32::from_rgb(10, 32, 28)),
+                        )
+                        .fill(ACCENT_MINT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(7.0),
+                    )
+                    .clicked()
+                {
+                    should_add = true;
+                }
+            });
             self.add_source_modal.open = open;
 
             if should_add {
@@ -2365,7 +2699,9 @@ impl ChannelOneApp {
                 if self.add_source_modal.is_rtsp {
                     let url = self.add_source_modal.rtsp_url.trim().to_string();
                     if url.is_empty() {
-                        self.add_source_modal.error = "Enter an RTSP stream URL.".into();
+                        self.add_source_modal.error = lang
+                            .pick("Enter an RTSP stream URL.", "กรุณากรอกลิงก์ RTSP")
+                            .into();
                     } else {
                         let name = if self.add_source_modal.name.trim().is_empty() {
                             "RTSP Camera".into()
@@ -2394,8 +2730,12 @@ impl ChannelOneApp {
                 } else {
                     let host = self.add_source_modal.host.trim().to_string();
                     if host.is_empty() {
-                        self.add_source_modal.error =
-                            "Enter the LAN recorder IP or hostname.".into();
+                        self.add_source_modal.error = lang
+                            .pick(
+                                "Enter the LAN recorder IP or hostname.",
+                                "กรุณากรอก IP หรือชื่อโฮสต์ของเครื่องบันทึก LAN",
+                            )
+                            .into();
                     } else {
                         let name = if self.add_source_modal.name.trim().is_empty() {
                             format!("LAN {host}")
@@ -2433,27 +2773,43 @@ impl ChannelOneApp {
         if self.custom_grid_modal.open {
             let mut open = self.custom_grid_modal.open;
             let mut apply = false;
-            egui::Window::new("Custom Grid Layout")
+            egui::Window::new(lang.pick("Custom Grid Layout", "กำหนดเลย์เอาต์กริดเอง"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Columns:");
+                        ui.label(lang.pick("Columns:", "คอลัมน์:"));
                         ui.add(egui::DragValue::new(&mut self.custom_grid_modal.cols).range(1..=8));
-                        ui.label("×  Rows:");
+                        ui.label(lang.pick("×  Rows:", "×  แถว:"));
                         ui.add(egui::DragValue::new(&mut self.custom_grid_modal.rows).range(1..=8));
                     });
                     let total = self.custom_grid_modal.cols * self.custom_grid_modal.rows;
-                    ui.label(
-                        RichText::new(format!(
+                    let preview = match lang {
+                        Language::En => format!(
                             "Preview: {}×{} ({total} tiles)",
                             self.custom_grid_modal.cols, self.custom_grid_modal.rows
-                        ))
-                        .color(ACCENT_MINT),
-                    );
+                        ),
+                        Language::Th => format!(
+                            "ตัวอย่าง: {}×{} ({total} ช่อง)",
+                            self.custom_grid_modal.cols, self.custom_grid_modal.rows
+                        ),
+                    };
+                    ui.label(RichText::new(preview).color(ACCENT_MINT));
                     ui.add_space(6.0);
-                    if ui.button("Apply Custom Grid").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(lang.pick("Apply Custom Grid", "ใช้เลย์เอาต์นี้"))
+                                    .strong()
+                                    .color(Color32::from_rgb(10, 32, 28)),
+                            )
+                            .fill(ACCENT_MINT)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(7.0),
+                        )
+                        .clicked()
+                    {
                         apply = true;
                     }
                 });
@@ -2551,26 +2907,140 @@ impl eframe::App for ChannelOneApp {
     }
 }
 
+fn configure_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut changed = false;
+
+    #[cfg(windows)]
+    {
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            let dir = PathBuf::from(windir).join("Fonts");
+            if let Ok(bytes) = std::fs::read(dir.join("segoeui.ttf")) {
+                fonts
+                    .font_data
+                    .insert("segoe_ui".into(), egui::FontData::from_owned(bytes).into());
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "segoe_ui".into());
+                changed = true;
+            }
+            if let Some(bytes) = ["LeelawUI.ttf", "tahoma.ttf"]
+                .iter()
+                .find_map(|file| std::fs::read(dir.join(file)).ok())
+            {
+                fonts
+                    .font_data
+                    .insert("thai".into(), egui::FontData::from_owned(bytes).into());
+                let prop = fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default();
+                let pos = usize::from(prop.first().is_some_and(|s| s == "segoe_ui"));
+                prop.insert(pos, "thai".into());
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Monospace)
+                    .or_default()
+                    .push("thai".into());
+                changed = true;
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bytes) = [
+            "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+            "/System/Library/Fonts/Supplemental/Sathu.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        ]
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+        {
+            fonts
+                .font_data
+                .insert("thai".into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .push("thai".into());
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .push("thai".into());
+            changed = true;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(bytes) = [
+            "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+            "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+        ]
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+        {
+            fonts
+                .font_data
+                .insert("thai".into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .push("thai".into());
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .push("thai".into());
+            changed = true;
+        }
+    }
+
+    if changed {
+        ctx.set_fonts(fonts);
+    }
+}
+
 fn configure_dark_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.window_fill = BG_PANEL;
+    visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    visuals.window_corner_radius = CornerRadius::same(10);
     visuals.panel_fill = BG_DARK;
     visuals.faint_bg_color = BG_TILE_BAR;
     visuals.extreme_bg_color = BG_TILE;
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
-    visuals.widgets.active.corner_radius = CornerRadius::same(7);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(27, 36, 46);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(46, 61, 76));
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(140),
+    };
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(28, 38, 50));
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+    visuals.widgets.active.corner_radius = CornerRadius::same(6);
+    visuals.widgets.open.corner_radius = CornerRadius::same(6);
+    visuals.widgets.inactive.weak_bg_fill = BG_SURFACE;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, BORDER_SUBTLE);
     visuals.widgets.inactive.fg_stroke.color = TEXT_MAIN;
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 54, 69);
-    visuals.selection.bg_fill = Color32::from_rgb(36, 72, 63);
-    visuals.selection.stroke = Stroke::new(1_f32, Color32::from_rgb(90, 200, 162));
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(31, 43, 56);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(56, 74, 92));
+    visuals.widgets.open.weak_bg_fill = Color32::from_rgb(28, 42, 54);
+    visuals.widgets.open.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(64, 150, 122));
+    visuals.selection.bg_fill = Color32::from_rgb(24, 58, 49);
+    visuals.selection.stroke = Stroke::new(1_f32, Color32::from_rgb(76, 178, 144));
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
-        style.spacing.button_padding = Vec2::new(9., 5.);
-        style.spacing.interact_size.y = 27.;
-        style.spacing.item_spacing = Vec2::new(6., 6.);
+        style.spacing.button_padding = Vec2::new(8., 4.);
+        style.spacing.interact_size.y = 24.;
+        style.spacing.item_spacing = Vec2::new(6., 5.);
+        style.spacing.window_margin = Margin::same(12);
     });
 }
 

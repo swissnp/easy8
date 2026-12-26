@@ -93,68 +93,102 @@ impl ChannelOneApp {
             self.ensure_source_connected(&sid, ctx);
         }
         if !self.pending.is_empty() {
-            self.banner =
-                "Some saved cameras are unavailable. Sign in to restore their positions.".into();
+            self.banner = self
+                .lang()
+                .pick(
+                    "Some saved cameras are unavailable. Sign in to restore their positions.",
+                    "กล้องที่บันทึกไว้บางตัวไม่พร้อมใช้งาน เข้าสู่ระบบเพื่อคืนตำแหน่งกล้อง",
+                )
+                .into();
         }
     }
 
     pub(super) fn views_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button("Views", |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.view_name)
-                    .hint_text("View name")
-                    .desired_width(175.),
-            );
-            let name = self.view_name.trim().to_owned();
-            let label = if self.settings.views.contains_key(&name) {
-                "Replace saved view"
-            } else {
-                "Save current view"
-            };
-            if ui
-                .add_enabled(!name.is_empty(), egui::Button::new(label))
-                .clicked()
-            {
-                self.settings.views.insert(name, self.capture_view());
-                self.view_name.clear();
-                self.save_current_settings();
-                ui.close_menu();
-            }
-            if ui
-                .checkbox(
-                    &mut self.settings.resume_live,
-                    "Resume live streams on startup",
-                )
-                .changed()
-            {
-                self.save_current_settings();
-            }
-            if ui.button("Connect current grid").clicked() {
-                let ids: HashSet<_> = self
-                    .tiles
-                    .iter()
-                    .take(self.layout.count())
-                    .filter_map(|t| t.assignment.as_ref().map(|a| a.source_id.clone()))
-                    .collect();
-                for id in ids {
-                    self.ensure_source_connected(&id, ctx);
-                }
-                ui.close_menu();
-            }
-            for key in self.settings.views.keys().cloned().collect::<Vec<_>>() {
+        let lang = self.lang();
+        let has_views = !self.settings.views.is_empty();
+        icons::icon_menu_button(
+            ui,
+            "views_menu_btn",
+            icons::Icon::Bookmark,
+            None,
+            has_views,
+            26.0,
+            lang.pick("Saved views (save & load grid layouts)", "มุมมองที่บันทึก (บันทึกและโหลดเลย์เอาต์)"),
+            |ui| {
+                ui.set_min_width(220.0);
+                ui.label(
+                    RichText::new(lang.pick("Saved Views", "มุมมองที่บันทึก"))
+                        .size(11.5)
+                        .strong()
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    if ui.button(&key).clicked() {
-                        self.load_view(self.settings.views[&key].clone(), false, ctx);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.view_name)
+                            .hint_text(lang.pick("View name…", "ชื่อมุมมอง…"))
+                            .desired_width(142.),
+                    );
+                    let name = self.view_name.trim().to_owned();
+                    let label = if self.settings.views.contains_key(&name) {
+                        lang.pick("Update", "อัปเดต")
+                    } else {
+                        lang.pick("Save", "บันทึก")
+                    };
+                    if ui
+                        .add_enabled(!name.is_empty(), egui::Button::new(label))
+                        .clicked()
+                    {
+                        self.settings.views.insert(name, self.capture_view());
+                        self.view_name.clear();
                         self.save_current_settings();
                         ui.close_menu();
                     }
-                    if ui.small_button("Delete").clicked() {
-                        self.settings.views.remove(&key);
-                        self.save_current_settings();
-                    }
                 });
-            }
-        });
+                let keys: Vec<String> = self.settings.views.keys().cloned().collect();
+                if !keys.is_empty() {
+                    ui.separator();
+                    for key in keys {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized(
+                                    [(ui.available_width() - 28.0).max(120.0), 24.0],
+                                    egui::Button::new(&key),
+                                )
+                                .clicked()
+                            {
+                                self.load_view(self.settings.views[&key].clone(), false, ctx);
+                                self.save_current_settings();
+                                ui.close_menu();
+                            }
+                            if icons::icon_btn(
+                                ui,
+                                icons::Icon::Trash,
+                                false,
+                                Some(ACCENT_RED),
+                                24.0,
+                                lang.pick("Delete view", "ลบมุมมอง"),
+                            )
+                            .clicked()
+                            {
+                                self.settings.views.remove(&key);
+                                self.save_current_settings();
+                            }
+                        });
+                    }
+                } else {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(lang.pick(
+                            "No saved views yet.",
+                            "ยังไม่มีมุมมองที่บันทึกไว้",
+                        ))
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                    );
+                }
+            },
+        );
     }
 
     pub(super) fn drop_camera(&mut self, idx: usize, drag: &CameraDrag, ctx: &egui::Context) {

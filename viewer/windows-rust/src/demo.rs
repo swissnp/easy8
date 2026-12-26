@@ -41,6 +41,9 @@ const RECORDERS: [(&str, &str, usize); 2] = [
 ];
 
 pub fn populate(s: &mut AppSettings) {
+    if let Ok(code) = std::env::var("CHANNEL_ONE_LANG") {
+        s.set_lang(crate::i18n::Language::from_code(&code));
+    }
     s.remembered.clear();
     s.standalone_a = None;
     s.custom_sources.clear();

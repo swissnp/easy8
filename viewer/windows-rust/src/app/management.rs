@@ -15,13 +15,20 @@ pub(super) fn standalone(key: &str) -> bool {
 }
 
 impl ChannelOneApp {
+    pub(super) fn open_standalone_a_login(&mut self) {
+        self.management.login = Some(EasyLiveLoginModal::new());
+    }
+
     pub(super) fn finish_refresh(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.management.refresh else {
             return;
         };
+        let lang = self.lang();
         let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("Refresh interrupted.".into()),
+            Err(_) => Err(lang
+                .pick("Refresh interrupted.", "การรีเฟรชถูกขัดจังหวะ")
+                .into()),
             Ok(result) => result,
         };
         self.management.refresh = None;
@@ -45,7 +52,12 @@ impl ChannelOneApp {
                     })
                     .map(|s| s.decrypt_key.clone())
                     .unwrap_or_default();
-                self.banner = format!("Synced {} EasyLive devices.", account.devices.len());
+                self.banner = match lang {
+                    Language::En => format!("Synced {} EasyLive devices.", account.devices.len()),
+                    Language::Th => {
+                        format!("ซิงก์อุปกรณ์ EasyLive แล้ว {} เครื่อง", account.devices.len())
+                    }
+                };
                 self.banner_is_error = false;
                 self.add_account(account, decrypt, ctx);
             }
@@ -59,7 +71,10 @@ impl ChannelOneApp {
     fn refresh_account(&mut self, mut account: CloudAccount, serial: String, ctx: &egui::Context) {
         let (tx, rx) = mpsc::channel();
         self.management.refresh = Some(rx);
-        self.banner = "Refreshing EasyLive…".into();
+        self.banner = self
+            .lang()
+            .pick("Refreshing EasyLive…", "กำลังรีเฟรช EasyLive…")
+            .into();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let result = EasyLiveClient::default()
@@ -107,104 +122,154 @@ impl ChannelOneApp {
         let deleted = self.settings.standalone_a.take().is_none() || vault::delete(key);
         self.management.standalone = None;
         self.save_current_settings();
+        let lang = self.lang();
         self.banner = if deleted {
-            "Signed out of P2P(A)."
+            lang.pick("Signed out of P2P(A).", "ออกจากระบบ P2P(A) แล้ว")
         } else {
-            "Check Windows Credential Manager to remove the saved A sign-in."
+            lang.pick(
+                "Check Windows Credential Manager to remove the saved A sign-in.",
+                "โปรดตรวจสอบ Windows Credential Manager เพื่อลบข้อมูล P2P(A) ที่บันทึกไว้",
+            )
         }
         .into();
         self.banner_is_error = !deleted;
     }
 
     pub(super) fn account_tools(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal(|ui| {
-            if let Some(key) = self.management.standalone.clone() {
-                if ui.button("Sign out of P2P(A)").clicked() {
-                    self.sign_out_standalone(&key);
-                } else if self.settings.standalone_a.is_some()
-                    && !self.a_jobs.contains_key(&key)
-                    && !self
-                        .sources
-                        .iter()
-                        .any(|s| s.source_id.starts_with(&format!("el-{key}-a-")))
-                    && ui.small_button("Retry").clicked()
-                {
-                    self.sync_a(key, None, false, ctx);
-                }
-            } else if ui
-                .add_sized(
-                    [
-                        (ui.available_width() - if self.accounts.is_empty() { 0. } else { 70. })
-                            .max(100.),
-                        29.,
-                    ],
-                    egui::Button::new("P2P(A) only…"),
-                )
-                .clicked()
-            {
-                self.management.login = Some(EasyLiveLoginModal::new());
-            }
-            if !self.accounts.is_empty() {
-                ui.menu_button("Sync…", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.management.serial)
-                            .hint_text("Optional recorder serial")
-                            .char_limit(128),
-                    );
-                    for i in 0..self.accounts.len() {
-                        if ui
-                            .add_enabled(
-                                self.management.refresh.is_none(),
-                                egui::Button::new(format!("Refresh {}", self.accounts[i].account)),
-                            )
-                            .clicked()
-                        {
-                            let serial = std::mem::take(&mut self.management.serial);
-                            self.refresh_account(self.accounts[i].clone(), serial, ctx);
-                            ui.close_menu();
-                        }
+        let lang = self.lang();
+        if self.management.standalone.is_some() || !self.accounts.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(key) = self.management.standalone.clone() {
+                    if ui
+                        .small_button(lang.pick("Sign out P2P(A)", "ออก P2P(A)"))
+                        .clicked()
+                    {
+                        self.sign_out_standalone(&key);
+                    } else if self.settings.standalone_a.is_some()
+                        && !self.a_jobs.contains_key(&key)
+                        && !self
+                            .sources
+                            .iter()
+                            .any(|s| s.source_id.starts_with(&format!("el-{key}-a-")))
+                        && ui.small_button(lang.pick("Retry", "ลองใหม่")).clicked()
+                    {
+                        self.sync_a(key, None, false, ctx);
                     }
-                });
-            }
-        });
+                }
+                if !self.accounts.is_empty() {
+                    icons::icon_menu_button(
+                        ui,
+                        "sync_accounts_btn",
+                        icons::Icon::Refresh,
+                        Some(lang.pick("Sync", "ซิงก์")),
+                        false,
+                        24.0,
+                        lang.pick("Refresh EasyLive device list", "รีเฟรชรายการเครื่องบันทึก EasyLive"),
+                        |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.management.serial)
+                                    .hint_text(lang.pick(
+                                        "Optional recorder serial",
+                                        "หมายเลขเครื่องบันทึก (ไม่บังคับ)",
+                                    ))
+                                    .char_limit(128),
+                            );
+                            for i in 0..self.accounts.len() {
+                                let label = match lang {
+                                    Language::En => format!("Refresh {}", self.accounts[i].account),
+                                    Language::Th => format!("รีเฟรช {}", self.accounts[i].account),
+                                };
+                                if ui
+                                    .add_enabled(
+                                        self.management.refresh.is_none(),
+                                        egui::Button::new(label),
+                                    )
+                                    .clicked()
+                                {
+                                    let serial = std::mem::take(&mut self.management.serial);
+                                    self.refresh_account(self.accounts[i].clone(), serial, ctx);
+                                    ui.close_menu();
+                                }
+                            }
+                        },
+                    );
+                }
+            });
+        }
         let Some(mut form) = self.management.login.take() else {
             return;
         };
         let mut open = true;
         let mut submit = false;
-        egui::Window::new("Easy7 P2P(A) only")
+        egui::Window::new(lang.pick("Easy7 P2P(A) Sign-In", "เข้าสู่ระบบ Easy7 P2P(A)"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .default_width(350.0)
             .show(ctx, |ui| {
-                ui.label("Direct only · Existing V3 streams stay connected.");
+                ui.label(
+                    RichText::new(lang.pick(
+                        "Direct only · Existing V3 streams stay connected.",
+                        "เชื่อมต่อตรงเท่านั้น · สตรีม V3 เดิมจะยังคงเชื่อมต่ออยู่",
+                    ))
+                    .size(11.5)
+                    .color(TEXT_MUTED),
+                );
+                ui.add_space(6.0);
                 egui::ComboBox::from_id_salt("standalone-region")
                     .selected_text(form.countries[form.selected_country_idx].label())
+                    .width(320.0)
                     .show_ui(ui, |ui| {
                         for (i, c) in form.countries.iter().enumerate() {
                             ui.selectable_value(&mut form.selected_country_idx, i, c.label());
                         }
                     });
-                ui.add(egui::TextEdit::singleline(&mut form.account).hint_text("EasyLive account"));
+                ui.add_space(4.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.account)
+                        .desired_width(320.0)
+                        .hint_text(lang.pick("EasyLive account", "บัญชี EasyLive")),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut form.password)
                         .password(true)
-                        .hint_text("Password"),
+                        .desired_width(320.0)
+                        .hint_text(lang.pick("Password", "รหัสผ่าน")),
                 );
+                ui.add_space(4.0);
                 ui.checkbox(
                     &mut form.remember,
-                    "Save password in Windows Credential Manager",
+                    lang.pick(
+                        "Save password in Windows Credential Manager",
+                        "บันทึกรหัสผ่านใน Windows Credential Manager",
+                    ),
                 );
+                ui.add_space(6.0);
                 submit = ui
                     .add_enabled(
                         !form.account.trim().is_empty()
                             && !form.password.is_empty()
                             && cfg!(windows),
-                        egui::Button::new("Sign in"),
+                        egui::Button::new(
+                            RichText::new(lang.pick("Sign in", "เข้าสู่ระบบ"))
+                                .strong()
+                                .color(Color32::from_rgb(10, 32, 28)),
+                        )
+                        .fill(ACCENT_MINT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(7.0),
                     )
                     .clicked();
                 if !cfg!(windows) {
-                    ui.label("The P2P(A) helper runs on Windows.");
+                    ui.label(
+                        RichText::new(lang.pick(
+                            "The P2P(A) helper runs on Windows.",
+                            "ตัวช่วย P2P(A) ทำงานบน Windows เท่านั้น",
+                        ))
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                    );
                 }
             });
         if submit {
@@ -230,7 +295,10 @@ impl ChannelOneApp {
         };
         let tx = self.events_tx.clone();
         let ctx = ctx.clone();
-        self.banner = format!("Checking {}…", spec.name);
+        self.banner = match self.lang() {
+            Language::En => format!("Checking {}…", spec.name),
+            Language::Th => format!("กำลังตรวจสอบ {}…", spec.name),
+        };
         thread::spawn(move || {
             let result = crate::session::test_connection(&spec).unwrap_or_else(|e| e);
             let _ = tx.send(AppEvent::Probe(format!("{} · {result}", spec.name)));

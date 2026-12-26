@@ -210,20 +210,21 @@ impl ChannelOneApp {
     }
 
     pub(super) fn tour_scope_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.lang();
         let mut changed = false;
         let mut hidden_changed = false;
         for (id, title) in [
-            ("active", "Active sources in grid"),
-            ("all", "All configured sources"),
-            ("selected", "Selected source"),
-            ("custom", "Chosen cameras"),
+            ("active", lang.pick("Active sources in grid", "แหล่งที่แสดงในกริด")),
+            ("all", lang.pick("All configured sources", "ทุกแหล่งที่ตั้งค่าไว้")),
+            ("selected", lang.pick("Selected source", "แหล่งที่เลือก")),
+            ("custom", lang.pick("Chosen cameras", "กล้องที่เลือกเอง")),
         ] {
             changed |= ui
                 .selectable_value(&mut self.settings.rotate_scope, id.into(), title)
                 .changed();
         }
         let count: usize = self.settings.tour_cameras.values().map(Vec::len).sum();
-        ui.menu_button(format!("Choose cameras ({count})"), |ui| {
+        ui.menu_button(i18n::choose_cameras_label(lang, count), |ui| {
             egui::ScrollArea::vertical()
                 .max_height(310.)
                 .show(ui, |ui| {
@@ -235,11 +236,11 @@ impl ChannelOneApp {
                                     self.settings.tour_cameras.entry(key.clone()).or_default();
                                 let mut edited = false;
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("All").clicked() {
+                                    if ui.small_button(lang.pick("All", "ทั้งหมด")).clicked() {
                                         *chosen = source.channels.iter().map(|p| p.0).collect();
                                         edited = true;
                                     }
-                                    if ui.small_button("None").clicked() {
+                                    if ui.small_button(lang.pick("None", "ไม่เลือก")).clicked() {
                                         chosen.clear();
                                         edited = true;
                                     }
@@ -268,9 +269,12 @@ impl ChannelOneApp {
                 });
         });
         let hidden_count = self.hidden_rotate_count();
-        ui.menu_button(format!("Hidden from rotate ({hidden_count})"), |ui| {
+        ui.menu_button(i18n::hidden_rotate_label(lang, hidden_count), |ui| {
             if ui
-                .add_enabled(hidden_count > 0, egui::Button::new("Show all hidden"))
+                .add_enabled(
+                    hidden_count > 0,
+                    egui::Button::new(lang.pick("Show all hidden", "แสดงกล้องที่ซ่อนทั้งหมด")),
+                )
                 .clicked()
             {
                 self.settings.hidden_rotate_cameras.clear();
@@ -302,12 +306,16 @@ impl ChannelOneApp {
                                     .unwrap_or_default();
                                 let mut edited = false;
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("Hide all").clicked() {
+                                    if ui.small_button(lang.pick("Hide all", "ซ่อนทั้งหมด")).clicked() {
                                         list = source.channels.iter().map(|p| p.0).collect();
                                         list.sort_unstable();
                                         edited = true;
                                     }
-                                    if ui.small_button("Show all").clicked() && !list.is_empty() {
+                                    if ui
+                                        .small_button(lang.pick("Show all", "แสดงทั้งหมด"))
+                                        .clicked()
+                                        && !list.is_empty()
+                                    {
                                         list.clear();
                                         edited = true;
                                     }
@@ -417,7 +425,13 @@ impl ChannelOneApp {
             self.tour_sources = self.grid_sources();
         }
         if self.tour_playlist().is_empty() {
-            self.banner = "Choose at least one available camera for rotation.".into();
+            self.banner = self
+                .lang()
+                .pick(
+                    "Choose at least one available camera for rotation.",
+                    "เลือกกล้องที่พร้อมใช้งานอย่างน้อย 1 ตัวสำหรับการหมุนอัตโนมัติ",
+                )
+                .into();
             self.banner_is_error = true;
             self.stop_tour();
             return;
